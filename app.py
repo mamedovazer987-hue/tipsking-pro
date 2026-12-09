@@ -50,11 +50,28 @@ def save_accounts(accounts):
 
 
 
-GITHUB_XLSX_URL = os.environ.get(
-    "GITHUB_XLSX_URL",
-    "https://raw.githubusercontent.com/mamedovazer987-hue/tipsking-pro/main/data/yeni_oyunlar.xlsx",
+GITHUB_RAW_BASE = os.environ.get(
+    "GITHUB_RAW_BASE",
+    "https://raw.githubusercontent.com/mamedovazer987-hue/tipsking-pro/main/data",
 )
+GITHUB_XLSX_URL = os.environ.get("GITHUB_XLSX_URL", f"{GITHUB_RAW_BASE}/yeni_oyunlar.xlsx")
 _LAST_GITHUB_SYNC = 0
+
+
+def parse_csv_bytes(raw):
+    text = None
+    for enc in ("utf-8-sig", "latin-1", "cp1252"):
+        try:
+            text = raw.decode(enc)
+            break
+        except Exception:
+            continue
+    if not text:
+        return [], []
+    reader = csv.DictReader(io.StringIO(text))
+    rows = [dict(r) for r in reader if any(str(v).strip() for v in r.values())]
+    cols = list(reader.fieldnames or [])
+    return rows, cols
 
 
 def parse_xlsx_bytes(raw):
@@ -76,8 +93,27 @@ def parse_xlsx_bytes(raw):
     return rows, [h for h in headers if h]
 
 
-def merge_rows_into_tier(tier, new_rows, new_cols):
-    if tier == "vip":
+def fetch_bytes_local_or_github(filename, prefer_github=False):
+    local_path = os.path.join(DATA_DIR, filename)
+    url = f"{GITHUB_RAW_BASE}/{filename}"
+    if not prefer_github and os.path.exists(local_path):
+        with open(local_path, "rb") as f:
+            return f.read()
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "TipsKingPro/1.0"})
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            if resp.status == 200:
+                return resp.read()
+    except Exception:
+        pass
+    if os.path.exists(local_path):
+        with open(local_path, "rb") as f:
+            return f.read()
+    return None
+
+
+def merge_rows_into_tier(tier, new_rows, new_cols, skip_sync=False):
+    if tier == "vip" and not skip_sync:
         sync_github_to_vip(force=False)
     db = load_tier_db(tier)
     existing = db.get("rows", [])
@@ -114,34 +150,39 @@ def merge_rows_into_tier(tier, new_rows, new_cols):
     return len(existing), added
 
 
+def _merge_raw_file_into_tier(tier, filename, prefer_github=False):
+    raw = fetch_bytes_local_or_github(filename, prefer_github=prefer_github)
+    if not raw:
+        return 0, 0
+    if filename.lower().endswith(".csv"):
+        rows, cols = parse_csv_bytes(raw)
+    else:
+        rows, cols = parse_xlsx_bytes(raw)
+    if not rows:
+        return 0, 0
+    return merge_rows_into_tier(tier, rows, cols, skip_sync=True)
+
+
 def sync_github_to_vip(force=False):
     global _LAST_GITHUB_SYNC
     now = time.time()
     if not force and (now - _LAST_GITHUB_SYNC) < 600:
-        return 0, 0
+        return len(load_tier_db("vip").get("rows", [])), 0
     _LAST_GITHUB_SYNC = now
 
-    raw = None
-    local_xlsx = os.path.join(DATA_DIR, "yeni_oyunlar.xlsx")
-    try:
-        req = urllib.request.Request(GITHUB_XLSX_URL, headers={"User-Agent": "TipsKingPro/1.0"})
-        with urllib.request.urlopen(req, timeout=12) as resp:
-            if resp.status == 200:
-                raw = resp.read()
-    except Exception:
-        pass
+    total_added = 0
+    current_vip = load_tier_db("vip").get("rows", [])
+    if force or len(current_vip) == 0:
+        for base_name in ("baza.xlsx", "baza.csv"):
+            _, added = _merge_raw_file_into_tier("vip", base_name, prefer_github=False)
+            total_added += added
+            if added > 0:
+                break
 
-    if raw is None and os.path.exists(local_xlsx):
-        with open(local_xlsx, "rb") as f:
-            raw = f.read()
-
-    if not raw:
-        return len(load_tier_db("vip").get("rows", [])), 0
-
-    rows, cols = parse_xlsx_bytes(raw)
-    if not rows:
-        return len(load_tier_db("vip").get("rows", [])), 0
-    return merge_rows_into_tier("vip", rows, cols)
+    _, added_new = _merge_raw_file_into_tier("vip", "yeni_oyunlar.xlsx", prefer_github=True)
+    total_added += added_new
+    total = len(load_tier_db("vip").get("rows", []))
+    return total, total_added
 
 
 def load_tier_db(tier):
@@ -294,6 +335,16 @@ def api_get_data(user, accounts):
         tier = "vip" if user["role"] == "vip" else "simple"
     elif tier not in ("vip", "simple"):
         tier = "vip"
+
+    if len(load_tier_db("vip").get("rows", [])) == 0:
+        sync_github_to_vip(force=True)
+    elif tier == "vip":
+        sync_github_to_vip(force=False)
+    if tier == "simple" and len(load_tier_db("simple").get("rows", [])) == 0:
+        for s_name in ("sade_baza.xlsx", "sade_baza.csv"):
+            _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
+            if s_added > 0:
+                break
 
     db = load_tier_db(tier)
     vip_cnt = len(load_tier_db("vip").get("rows", []))
