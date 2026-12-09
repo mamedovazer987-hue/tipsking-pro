@@ -1,1 +1,1245 @@
+<!DOCTYPE html>
+<html lang="az" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="TipsKing Pro" />
+  <title>TipsKing Pro — Futbol Əmsal Analizi</title>
+  <script src="https://cdn.tailwindcss.com/3.4.17"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg-base: #070b14;
+      --border-subtle: rgba(148, 163, 184, 0.14);
+    }
+    * { -webkit-tap-highlight-color: transparent; box-sizing: border-box; }
+    body {
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      background-color: var(--bg-base);
+      color: #f1f5f9;
+      margin: 0;
+      padding-bottom: env(safe-area-inset-bottom, 24px);
+      overflow-x: hidden;
+    }
+    .glass-card {
+      background: linear-gradient(145deg, rgba(20, 29, 48, 0.95), rgba(13, 19, 33, 0.98));
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 10px 30px -10px rgba(0, 0, 0, 0.5);
+    }
+    .ai-glow {
+      background: linear-gradient(135deg, rgba(16, 185, 129, 0.14), rgba(59, 130, 246, 0.12));
+      border: 1px solid rgba(16, 185, 129, 0.32);
+    }
+    input, select { font-size: 16px !important; }
+    .no-scrollbar::-webkit-scrollbar { display: none; }
+    .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+  </style>
+</head>
+<body class="min-h-screen text-slate-100 antialiased">
 
+  <!-- LOGIN SCREEN -->
+  <div id="loginScreen" class="flex min-h-screen items-center justify-center px-4 py-10">
+    <div class="glass-card w-full max-w-sm rounded-3xl p-6">
+      <div class="mb-6 flex flex-col items-center text-center">
+        <div class="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/20">
+          <svg class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+          </svg>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <h1 class="text-xl font-extrabold tracking-tight text-white">TIPSKING</h1>
+          <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400">PRO</span>
+        </div>
+        <p class="mt-1 text-xs text-slate-400">Daxil olmaq üçün hesab məlumatlarınızı yazın</p>
+      </div>
+
+      <div class="space-y-3">
+        <div>
+          <label for="loginUser" class="mb-1 block text-xs font-medium text-slate-400">İstifadəçi adı</label>
+          <input id="loginUser" type="text" autocomplete="username" placeholder="İstifadəçi adı" class="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:border-emerald-400 focus:outline-none" />
+        </div>
+        <div>
+          <label for="loginPass" class="mb-1 block text-xs font-medium text-slate-400">Şifrə</label>
+          <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••" class="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:border-emerald-400 focus:outline-none" />
+        </div>
+        <p id="loginError" class="hidden text-xs font-semibold text-rose-400"></p>
+        <button id="loginBtn" type="button" class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition">
+          Daxil Ol
+        </button>
+      </div>
+
+
+    </div>
+  </div>
+
+  <!-- MAIN APP -->
+  <div id="appShell" class="mx-auto hidden max-w-2xl px-3.5 pt-3 pb-24 sm:px-5">
+    <!-- Top Header -->
+    <header class="mb-4 flex items-center justify-between gap-2 pt-1">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/20">
+          <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
+          </svg>
+        </div>
+        <div class="min-w-0">
+          <div class="flex items-center gap-1.5">
+            <h1 class="text-base font-extrabold tracking-tight text-white sm:text-lg">TIPSKING</h1>
+            <span id="roleBadge" class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-emerald-400">PRO</span>
+          </div>
+          <p id="datasetBadge" class="mt-0.5 truncate text-xs font-bold text-emerald-400">Baza: 0 oyun</p>
+        </div>
+      </div>
+
+      <div class="flex shrink-0 items-center gap-1.5">
+        <button id="openAdminBtn" type="button" class="hidden rounded-xl border border-amber-500/40 bg-amber-500/15 px-2.5 py-2 text-xs font-bold text-amber-300 active:scale-95 transition">
+          Admin
+        </button>
+        <button id="openSettingsBtn" type="button" class="hidden rounded-xl border border-slate-700/70 bg-slate-800/80 px-2.5 py-2 text-xs font-semibold text-slate-200 active:scale-95 transition">
+          Sütunlar
+        </button>
+        <button id="logoutBtn" type="button" class="rounded-xl border border-slate-700/70 bg-slate-800/80 px-2.5 py-2 text-xs font-semibold text-slate-300 active:scale-95 transition">
+          Çıxış
+        </button>
+      </div>
+    </header>
+
+    <!-- Admin-Only Database Control Card -->
+    <section id="adminDbCard" class="glass-card mb-4 hidden rounded-2xl p-3.5">
+      <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <p class="text-xs font-semibold uppercase tracking-wider text-slate-400">1. Baza İdarəsi (Admin)</p>
+          <p id="fileStatusText" class="mt-0.5 text-xs text-slate-300">Sadə və ya VIP üzvlər üçün baza seçin</p>
+        </div>
+        <div class="flex items-center gap-1 rounded-lg bg-slate-900/90 p-0.5 border border-slate-800">
+          <button type="button" id="tierVipBtn" data-tier="vip" class="tier-btn rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300">VIP (0)</button>
+          <button type="button" id="tierSimpleBtn" data-tier="simple" class="tier-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Sadə (0)</button>
+        </div>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <label for="fileInput" class="cursor-pointer rounded-xl bg-emerald-500 px-3 py-2 text-xs font-bold text-slate-950 shadow-md shadow-emerald-500/20 active:scale-95 transition">
+          Fayl Seç (.xlsx/.csv)
+        </label>
+        <button id="exportXlsxBtn" type="button" class="rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-200 active:scale-95 transition">
+          Excel
+        </button>
+        <button id="resetDbBtn" type="button" class="rounded-xl border border-rose-500/30 bg-rose-500/10 px-2.5 py-2 text-xs font-semibold text-rose-300 active:scale-95 transition">
+          Sıfırla
+        </button>
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" multiple class="hidden" />
+      </div>
+      <div id="loadingBar" class="mt-2.5 hidden">
+        <div class="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+          <div class="h-full w-2/3 animate-pulse rounded-full bg-emerald-400"></div>
+        </div>
+        <p id="loadingText" class="mt-1 text-[11px] text-emerald-400">Baza oxunur, zəhmət olmasa gözləyin...</p>
+      </div>
+    </section>
+
+    <!-- Search Odds Card -->
+    <section class="glass-card mb-4 rounded-2xl p-4">
+      <div class="mb-2.5 flex items-center justify-between">
+        <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Bet365 Əmsalı Yaz</span>
+        <div class="flex items-center gap-1.5 rounded-lg bg-slate-900/90 p-0.5 border border-slate-800">
+          <button type="button" data-tol="0" class="tol-btn rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300">Dəqiq</button>
+          <button type="button" data-tol="0.03" class="tol-btn rounded-md px-2 py-1 text-[11px] font-semibold text-slate-400">±0.03</button>
+          <button type="button" data-tol="0.05" class="tol-btn rounded-md px-2 py-1 text-[11px] font-semibold text-slate-400">±0.05</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-3 gap-2">
+        <div>
+          <label for="odd1Input" class="mb-1 block text-[11px] font-medium text-slate-400">Əmsal 1 (Ev)</label>
+          <input id="odd1Input" type="text" inputmode="decimal" placeholder="1.85" class="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2.5 text-center font-bold text-white placeholder-slate-600 focus:border-emerald-400 focus:outline-none" />
+        </div>
+        <div>
+          <label for="odd2Input" class="mb-1 block text-[11px] font-medium text-slate-400">Əmsal X (ixt.)</label>
+          <input id="odd2Input" type="text" inputmode="decimal" placeholder="3.50" class="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2.5 text-center font-bold text-white placeholder-slate-600 focus:border-emerald-400 focus:outline-none" />
+        </div>
+        <div>
+          <label for="odd3Input" class="mb-1 block text-[11px] font-medium text-slate-400">Əmsal 2 (ixt.)</label>
+          <input id="odd3Input" type="text" inputmode="decimal" placeholder="4.20" class="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2.5 text-center font-bold text-white placeholder-slate-600 focus:border-emerald-400 focus:outline-none" />
+        </div>
+      </div>
+
+      <div class="mt-3 flex items-center gap-2">
+        <button id="searchBtn" type="button" class="flex-1 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition">
+          Analiz Et
+        </button>
+        <button id="clearOddsBtn" type="button" class="rounded-xl border border-slate-700 bg-slate-800/80 px-3.5 py-3 text-xs font-semibold text-slate-300 active:scale-95 transition">
+          Təmizlə
+        </button>
+      </div>
+
+      <div class="mt-2.5 flex items-center justify-between border-t border-slate-800/80 pt-2.5">
+        <span class="text-[11px] font-medium text-slate-400">Tarix dövrü:</span>
+        <div class="flex items-center gap-1 rounded-lg bg-slate-900/90 p-0.5 border border-slate-800">
+          <button type="button" data-days="0" class="date-btn rounded-md bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300">Hamısı</button>
+          <button type="button" data-days="365" class="date-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Son 1 il</button>
+          <button type="button" data-days="180" class="date-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Son 6 ay</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- AI Insight Card -->
+    <section id="aiInsightCard" class="ai-glow mb-4 rounded-2xl p-4">
+      <div class="flex items-start gap-2.5">
+        <div class="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-emerald-500/20 text-emerald-400">
+          <svg class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2.2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09z" />
+          </svg>
+        </div>
+        <div class="min-w-0 flex-1">
+          <div class="flex items-center justify-between">
+            <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">AI Analiz Xülasəsi</h2>
+            <span id="matchedCountPill" class="rounded-full bg-slate-900/80 px-2.5 py-0.5 text-xs font-bold text-white">0 oyun</span>
+          </div>
+          <p id="aiInsightText" class="mt-1.5 text-sm leading-relaxed text-slate-200">
+            Əmsal daxil edib "Analiz Et" düyməsinə toxunun.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- KPI Strip -->
+    <section class="mb-4 grid grid-cols-3 gap-2 sm:grid-cols-5">
+      <div class="glass-card rounded-xl p-2.5 text-center">
+        <p class="text-[10px] font-semibold uppercase text-slate-400">1 (Ev)</p>
+        <p id="kpiHome" class="mt-0.5 text-base font-extrabold text-emerald-400">0%</p>
+      </div>
+      <div class="glass-card rounded-xl p-2.5 text-center">
+        <p class="text-[10px] font-semibold uppercase text-slate-400">X (Heç-heçə)</p>
+        <p id="kpiDraw" class="mt-0.5 text-base font-extrabold text-amber-400">0%</p>
+      </div>
+      <div class="glass-card rounded-xl p-2.5 text-center">
+        <p class="text-[10px] font-semibold uppercase text-slate-400">2 (Qonaq)</p>
+        <p id="kpiAway" class="mt-0.5 text-base font-extrabold text-sky-400">0%</p>
+      </div>
+      <div class="glass-card rounded-xl p-2.5 text-center">
+        <p class="text-[10px] font-semibold uppercase text-slate-400">Üst 2.5</p>
+        <p id="kpiOver" class="mt-0.5 text-base font-extrabold text-purple-400">0%</p>
+      </div>
+      <div class="glass-card col-span-2 rounded-xl p-2.5 text-center sm:col-span-1">
+        <p class="text-[10px] font-semibold uppercase text-slate-400">Qol / Qol</p>
+        <p id="kpiBtts" class="mt-0.5 text-base font-extrabold text-pink-400">0%</p>
+      </div>
+    </section>
+
+    <!-- Navigation Tabs -->
+    <div id="tabBar" class="mb-3 grid grid-cols-4 gap-1 rounded-xl bg-slate-900/90 p-1 border border-slate-800">
+      <button type="button" data-tab="scores" class="tab-btn rounded-lg bg-slate-800 py-2 text-xs font-bold text-white shadow">Hesablar</button>
+      <button type="button" data-tab="ht" class="tab-btn rounded-lg py-2 text-xs font-semibold text-slate-400">HT/FT</button>
+      <button type="button" data-tab="matches" class="tab-btn rounded-lg py-2 text-xs font-semibold text-slate-400">Oyunlar</button>
+      <button type="button" id="surpriseTabBtn" data-tab="surprise" class="tab-btn rounded-lg py-2 text-xs font-semibold text-amber-300">Sürpriz</button>
+    </div>
+
+    <!-- Tab 1: Exact Scores -->
+    <section id="tab-scores" class="tab-panel glass-card rounded-2xl p-4">
+      <div class="mb-3 flex items-center justify-between">
+        <h3 class="text-sm font-bold text-white">Neçə-neçə qurtarıb? (Yekun Hesablar)</h3>
+        <span class="text-[11px] text-slate-400">Çoxdan aza</span>
+      </div>
+      <div id="scoresList" class="space-y-2.5"></div>
+    </section>
+
+    <!-- Tab 2: HT/FT & Chart -->
+    <section id="tab-ht" class="tab-panel hidden space-y-4">
+      <div class="glass-card rounded-2xl p-4">
+        <div class="mb-3 flex items-center justify-between">
+          <h3 class="text-sm font-bold text-white">İlk Hissə / Yekun (HT / FT)</h3>
+          <span class="text-[11px] text-slate-400">9 ehtimal</span>
+        </div>
+        <div id="htFtGrid" class="grid grid-cols-3 gap-2"></div>
+      </div>
+      <div class="glass-card rounded-2xl p-4">
+        <h3 class="mb-2 text-sm font-bold text-white">Ən Çox Gələn Hesablar Qrafiki</h3>
+        <div class="relative h-60">
+          <canvas id="scoreChart"></canvas>
+        </div>
+      </div>
+      <div class="glass-card rounded-2xl p-4">
+        <h3 class="mb-3 text-sm font-bold text-white">İlk Hissə Hesabları (HT)</h3>
+        <div id="htList" class="space-y-2"></div>
+      </div>
+    </section>
+
+    <!-- Tab 3: Matches List -->
+    <section id="tab-matches" class="tab-panel hidden glass-card rounded-2xl p-4">
+      <div class="mb-3 flex items-center justify-between gap-2">
+        <h3 class="text-sm font-bold text-white">Tapılan Oyunlar</h3>
+        <input id="clubFilterInput" type="text" placeholder="Klub adı axtar..." class="w-40 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-emerald-400 focus:outline-none" />
+      </div>
+      <div id="matchesList" class="space-y-2"></div>
+      <button id="loadMoreBtn" type="button" class="mt-3 hidden w-full rounded-xl border border-slate-700 bg-slate-800/80 py-2.5 text-xs font-bold text-slate-200 active:scale-95 transition">
+        Daha çox göstər
+      </button>
+    </section>
+
+    <!-- Tab 4: Surprise Finder (Ev / X / Dep + HT/2H GG) -->
+    <section id="tab-surprise" class="tab-panel hidden glass-card rounded-2xl p-4">
+      <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+        <h3 class="text-sm font-bold text-white">Sürpriz Əmsallar</h3>
+        <div class="flex items-center gap-1 rounded-lg bg-slate-900/90 p-0.5 border border-slate-800">
+          <button type="button" data-side="1" class="side-btn rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300">Ev (1)</button>
+          <button type="button" data-side="X" class="side-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">X</button>
+          <button type="button" data-side="2" class="side-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Dep (2)</button>
+        </div>
+      </div>
+      <div class="mb-3">
+        <select id="surpriseMetric" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-amber-300">
+          <option value="comeback">1/2 və 2/1 (Sürpriz)</option>
+          <option value="ht_gg">1-ci Hissə Qol/Qol (HT GG)</option>
+          <option value="h2_gg">2-ci Hissə Qol/Qol (2H GG)</option>
+          <option value="both_gg">Hər iki hissə Qol/Qol (məs: 1-1 → 2-2)</option>
+          <option value="over25">Üst 2.5</option>
+          <option value="btts">Oyun Qol/Qol (FT GG)</option>
+        </select>
+      </div>
+      <div id="surpriseList" class="space-y-2"></div>
+    </section>
+  </div>
+
+  <!-- ADMIN PANEL MODAL -->
+  <div id="adminModal" class="fixed inset-0 z-50 hidden items-end justify-center bg-black/80 backdrop-blur-sm sm:items-center">
+    <div class="w-full max-w-lg rounded-t-3xl border border-slate-700 bg-slate-900 p-5 sm:rounded-3xl max-h-[88vh] overflow-y-auto">
+      <div class="mb-4 flex items-center justify-between">
+        <h3 class="text-base font-extrabold text-amber-300">Admin Paneli</h3>
+        <button id="closeAdminBtn" type="button" class="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-300">Bağla</button>
+      </div>
+
+      <!-- Create Account Form -->
+      <div class="mb-4 rounded-2xl border border-slate-800 bg-slate-950/60 p-3.5">
+        <p class="mb-2.5 text-xs font-bold uppercase tracking-wider text-emerald-400">Yeni Hesab Yarat</p>
+        <div class="grid grid-cols-2 gap-2 mb-2.5">
+          <input id="newAccUser" type="text" placeholder="İstifadəçi adı" class="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white" />
+          <input id="newAccPass" type="text" placeholder="Şifrə" class="rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs text-white" />
+        </div>
+        <div class="mb-2.5 flex items-center gap-2">
+          <select id="newAccRole" class="flex-1 rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-white">
+            <option value="simple">Sadə Üzv (Sadə Baza)</option>
+            <option value="vip">VIP Üzv (VIP Baza)</option>
+          </select>
+        </div>
+        <p class="mb-1.5 text-[11px] font-semibold text-slate-400">Sürpriz Bölməsi İcazələri:</p>
+        <div class="mb-3 grid grid-cols-2 gap-1.5 text-[11px] text-slate-200">
+          <label class="flex items-center gap-1.5"><input type="checkbox" class="new-perm accent-emerald-500" value="comeback" checked /> 1/2 və 2/1</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" class="new-perm accent-emerald-500" value="ht_gg" checked /> 1H Qol/Qol</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" class="new-perm accent-emerald-500" value="h2_gg" checked /> 2H Qol/Qol</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" class="new-perm accent-emerald-500" value="both_gg" checked /> Hər iki hissə GG</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" class="new-perm accent-emerald-500" value="over25" checked /> Üst 2.5</label>
+          <label class="flex items-center gap-1.5"><input type="checkbox" class="new-perm accent-emerald-500" value="btts" checked /> FT Qol/Qol</label>
+        </div>
+        <button id="createAccBtn" type="button" class="w-full rounded-xl bg-emerald-500 py-2.5 text-xs font-extrabold text-slate-950">
+          + Hesabı Yarat
+        </button>
+      </div>
+
+      <!-- Existing Accounts List -->
+      <div class="mb-4">
+        <p class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Mövcud Hesablar</p>
+        <div id="accountsList" class="space-y-2"></div>
+      </div>
+
+
+    </div>
+  </div>
+
+  <!-- Column Mapping Modal -->
+  <div id="settingsModal" class="fixed inset-0 z-50 hidden items-end justify-center bg-black/75 backdrop-blur-sm sm:items-center">
+    <div class="w-full max-w-lg rounded-t-3xl border border-slate-700 bg-slate-900 p-5 sm:rounded-3xl">
+      <div class="mb-4 flex items-center justify-between">
+        <h3 class="text-base font-bold text-white">Excel Sütunlarını Təyin Et</h3>
+        <button id="closeSettingsBtn" type="button" class="rounded-lg bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-300">Bağla</button>
+      </div>
+      <div class="grid grid-cols-1 gap-2.5 sm:grid-cols-2 max-h-[65vh] overflow-y-auto pr-1">
+        <div><label class="mb-1 block text-xs text-slate-400">Tarix (Date)</label><select id="colDate" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">Ev Sahibi (HomeTeam)</label><select id="colHome" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">Qonaq Klub (AwayTeam)</label><select id="colAway" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">İlk Hissə Ev Qol (HTHG)</label><select id="colHthg" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">İlk Hissə Qonaq Qol (HTAG)</label><select id="colHtag" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">Yekun Ev Qol (FTHG)</label><select id="colFthg" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">Yekun Qonaq Qol (FTAG)</label><select id="colFtag" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">Bet365 Ev (B365H)</label><select id="colOdd1" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div><label class="mb-1 block text-xs text-slate-400">Bet365 Heç-heçə (B365D)</label><select id="colOdd2" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+        <div class="sm:col-span-2"><label class="mb-1 block text-xs text-slate-400">Bet365 Qonaq (B365A)</label><select id="colOdd3" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-sm text-white"></select></div>
+      </div>
+      <button id="applyColsBtn" type="button" class="mt-4 w-full rounded-xl bg-emerald-500 py-3 text-sm font-bold text-slate-950">
+        Tətbiq Et və Analizə Qayıt
+      </button>
+    </div>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="pointer-events-none fixed bottom-6 left-1/2 z-50 hidden -translate-x-1/2 rounded-full border border-slate-700 bg-slate-900/95 px-4 py-2 text-xs font-semibold text-white shadow-xl"></div>
+
+  <script>
+    const ALL_PERMS = ['comeback', 'ht_gg', 'h2_gg', 'both_gg', 'over25', 'btts'];
+    const PERM_LABELS = {
+      comeback: '1/2 və 2/1 (Sürpriz)',
+      ht_gg: '1-ci Hissə Qol/Qol (HT GG)',
+      h2_gg: '2-ci Hissə Qol/Qol (2H GG)',
+      both_gg: 'Hər iki hissə Qol/Qol (məs: 1-1 → 2-2)',
+      over25: 'Üst 2.5',
+      btts: 'Oyun Qol/Qol (FT GG)'
+    };
+
+    const state = {
+      accounts: [
+        { username: 'mamedov', password: 'azer1907', role: 'admin', perms: [...ALL_PERMS] }
+      ],
+      token: '',
+      currentUser: null,
+      activeTier: 'vip',
+      dbs: {
+        vip: { rows: [], columns: [], mapping: null },
+        simple: { rows: [], columns: [], mapping: null }
+      },
+      rows: [],
+      columns: [],
+      mapping: {
+        date: 'Date', home: 'HomeTeam', away: 'AwayTeam',
+        hthg: 'HTHG', htag: 'HTAG', fthg: 'FTHG', ftag: 'FTAG',
+        odd1: 'B365H', odd2: 'B365D', odd3: 'B365A'
+      },
+      tolerance: 0,
+      dateDays: 0,
+      surpriseSide: '1',
+      filtered: [],
+      displayLimit: 50,
+      chart: null
+    };
+
+    const el = (id) => document.getElementById(id);
+
+    async function apiFetch(url, options = {}) {
+      const headers = options.headers || {};
+      if (state.token) headers['Authorization'] = 'Bearer ' + state.token;
+      const resp = await fetch(url, { ...options, headers });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok) throw new Error(data.error || 'Server xətası');
+      return data;
+    }
+
+    function showToast(msg) {
+      const t = el('toast');
+      t.textContent = msg;
+      t.classList.remove('hidden');
+      clearTimeout(t._timer);
+      t._timer = setTimeout(() => t.classList.add('hidden'), 2800);
+    }
+
+    function normalizeOdd(v) {
+      if (v === null || v === undefined || v === '') return null;
+      const n = parseFloat(String(v).trim().replace(',', '.'));
+      return Number.isFinite(n) ? Math.round(n * 1000) / 1000 : null;
+    }
+
+    function parseScore(v) {
+      if (v === null || v === undefined) return null;
+      const m = String(v).trim().match(/(\d+)\s*[-:–—/]\s*(\d+)/);
+      return m ? [parseInt(m[1], 10), parseInt(m[2], 10)] : null;
+    }
+
+    function formatScore(v) {
+      const p = parseScore(v);
+      return p ? `${p[0]}-${p[1]}` : (v ? String(v).trim() : '-');
+    }
+
+    function parseIntGoal(v) {
+      if (v === null || v === undefined || v === '') return null;
+      const n = parseInt(String(v).trim(), 10);
+      return Number.isFinite(n) && n >= 0 ? n : null;
+    }
+
+    function getMatchGoals(row, hgCol, agCol) {
+      if (hgCol && agCol) {
+        const h = parseIntGoal(row[hgCol]);
+        const a = parseIntGoal(row[agCol]);
+        if (h !== null && a !== null) return [h, a];
+      }
+      if (hgCol && !agCol) return parseScore(row[hgCol]);
+      return null;
+    }
+
+    // IndexedDB persistence
+    function openAppDB() {
+      return new Promise((resolve, reject) => {
+        try {
+          if (!window.indexedDB) { reject(new Error('No IDB')); return; }
+          const req = indexedDB.open('TipsKingProDB', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('store')) db.createObjectStore('store');
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        } catch (err) { reject(err); }
+      });
+    }
+
+    async function saveAppStore() {
+      try {
+        const db = await openAppDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('store', 'readwrite');
+          tx.objectStore('store').put({ accounts: state.accounts, dbs: state.dbs }, 'state');
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (err) {}
+    }
+
+    async function loadAppStore() {
+      try {
+        const timer = new Promise((r) => setTimeout(() => r(null), 2000));
+        const read = (async () => {
+          const db = await openAppDB();
+          return await new Promise((resolve, reject) => {
+            const tx = db.transaction('store', 'readonly');
+            const req = tx.objectStore('store').get('state');
+            req.onsuccess = () => resolve(req.result || null);
+            req.onerror = () => reject(req.error);
+          });
+        })();
+        return await Promise.race([read, timer]);
+      } catch (err) { return null; }
+    }
+
+    function populateColumnSelects() {
+      const ids = [
+        ['colDate', 'date'], ['colHome', 'home'], ['colAway', 'away'],
+        ['colHthg', 'hthg'], ['colHtag', 'htag'],
+        ['colFthg', 'fthg'], ['colFtag', 'ftag'],
+        ['colOdd1', 'odd1'], ['colOdd2', 'odd2'], ['colOdd3', 'odd3']
+      ];
+      ids.forEach(([selectId, key]) => {
+        const sel = el(selectId);
+        sel.innerHTML = '<option value="">(Seçilməyib)</option>';
+        state.columns.forEach((c) => {
+          const opt = document.createElement('option');
+          opt.value = c;
+          opt.textContent = c;
+          if (state.mapping[key] === c) opt.selected = true;
+          sel.appendChild(opt);
+        });
+      });
+    }
+
+    function autoDetectMapping(cols) {
+      const findExactOrSub = (exactList, subList) => {
+        const lower = cols.map((c) => ({ orig: c, low: c.trim().toLowerCase() }));
+        for (const ex of exactList) {
+          const hit = lower.find((x) => x.low === ex);
+          if (hit) return hit.orig;
+        }
+        for (const sub of subList) {
+          const hit = lower.find((x) => x.low.includes(sub));
+          if (hit) return hit.orig;
+        }
+        return '';
+      };
+      const home = findExactOrSub(['hometeam', 'home', 'ev'], ['hometeam', 'home', 'ev', 'klub', 'komanda', 'oyun', 'match']);
+      let away = findExactOrSub(['awayteam', 'away', 'qonaq'], ['awayteam', 'away', 'qonaq', 'səfər', 'sefer']);
+      if (away === home) away = '';
+      return {
+        date: findExactOrSub(['date', 'tarix'], ['date', 'tarix']),
+        home,
+        away,
+        hthg: findExactOrSub(['hthg', 'ht'], ['hthg', 'ilk', 'iy', '1h', 'ht']),
+        htag: findExactOrSub(['htag'], ['htag']),
+        fthg: findExactOrSub(['fthg', 'ft'], ['fthg', 'yekun', 'final', 'ft', 'hesab', 'skor', 'score']),
+        ftag: findExactOrSub(['ftag'], ['ftag']),
+        odd1: findExactOrSub(['b365h', 'b365_1', 'odd1', '1'], ['b365h', 'bet365', 'əmsal 1', 'emsal 1']),
+        odd2: findExactOrSub(['b365d', 'b365_x', 'odd2', 'x'], ['b365d', 'əmsal x', 'emsal x']),
+        odd3: findExactOrSub(['b365a', 'b365_2', 'odd3', '2'], ['b365a', 'əmsal 2', 'emsal 2'])
+      };
+    }
+
+    function splitCsvLine(line, sep) {
+      const res = [];
+      let cur = '', inQ = false;
+      for (let i = 0; i < line.length; i++) {
+        const ch = line[i];
+        if (ch === '"') {
+          if (inQ && line[i + 1] === '"') { cur += '"'; i++; }
+          else inQ = !inQ;
+        } else if (ch === sep && !inQ) {
+          res.push(cur.trim()); cur = '';
+        } else cur += ch;
+      }
+      res.push(cur.trim());
+      return res;
+    }
+
+    function parseCSV(text) {
+      const clean = text.replace(/^\uFEFF/, '');
+      const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
+      if (lines.length < 2) return [];
+      const sep = lines[0].includes(';') && !lines[0].includes(',') ? ';' : ',';
+      const headers = splitCsvLine(lines[0], sep).map((h) => h.replace(/^"|"$/g, '').trim());
+      const out = [];
+      for (let i = 1; i < lines.length; i++) {
+        const cols = splitCsvLine(lines[i], sep);
+        if (cols.length < 3) continue;
+        const obj = {};
+        let hasData = false;
+        for (let j = 0; j < headers.length; j++) {
+          const h = headers[j];
+          if (!h) continue;
+          const val = (cols[j] || '').replace(/^"|"$/g, '').trim();
+          if (val !== '') hasData = true;
+          obj[h] = val;
+        }
+        if (hasData) out.push(obj);
+      }
+      return out;
+    }
+
+    function readSingleFile(file) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        const isCsv = file.name.toLowerCase().endsWith('.csv');
+        reader.onload = (evt) => {
+          try {
+            if (isCsv) resolve(parseCSV(evt.target.result));
+            else {
+              if (typeof XLSX === 'undefined') { reject(new Error('Excel kitabxanası yüklənmədi.')); return; }
+              const wb = XLSX.read(new Uint8Array(evt.target.result), { type: 'array' });
+              resolve(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' }));
+            }
+          } catch (err) { reject(err); }
+        };
+        reader.onerror = () => reject(new Error('Fayl oxunmadı'));
+        if (isCsv) reader.readAsText(file);
+        else reader.readAsArrayBuffer(file);
+      });
+    }
+
+    async function loadTierIntoView(tier) {
+      state.activeTier = tier;
+      try {
+        const res = await apiFetch(`/api/data?tier=${tier}`);
+        state.rows = res.rows || [];
+        state.columns = res.columns || [];
+        if (res.mapping) state.mapping = res.mapping;
+        else if (state.columns.length) state.mapping = autoDetectMapping(state.columns);
+        populateColumnSelects();
+
+        const vipCnt = res.counts?.vip || 0;
+        const simCnt = res.counts?.simple || 0;
+        el('tierVipBtn').textContent = `VIP (${vipCnt.toLocaleString()})`;
+        el('tierSimpleBtn').textContent = `Sadə (${simCnt.toLocaleString()})`;
+      } catch (err) {
+        showToast(err.message);
+      }
+
+      const tierName = tier === 'vip' ? 'VIP Baza' : 'Sadə Baza';
+      el('datasetBadge').textContent = `Bazada ${state.rows.length.toLocaleString()} oyun var (${tierName})`;
+      el('fileStatusText').textContent = `${tierName}: ${state.rows.length.toLocaleString()} oyun aktivdir`;
+
+      document.querySelectorAll('.tier-btn').forEach((b) => {
+        b.className = b.dataset.tier === tier
+          ? 'tier-btn rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300'
+          : 'tier-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400';
+      });
+
+      state.filtered = [];
+      renderSurpriseList();
+      if (state.rows.length && (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim())) {
+        runAnalysis();
+      } else if (state.rows.length) {
+        el('aiInsightText').textContent = `${state.rows.length.toLocaleString()} oyun hazırdır! Əmsal yazıb "Analiz Et" düyməsinə toxunun.`;
+        el('matchedCountPill').textContent = '0 oyun';
+      } else {
+        el('aiInsightText').textContent = `${tierName} hələ boşdur.`;
+        el('matchedCountPill').textContent = '0 oyun';
+        el('scoresList').innerHTML = '';
+        el('htFtGrid').innerHTML = '';
+        el('htList').innerHTML = '';
+        el('matchesList').innerHTML = '';
+      }
+    }
+
+    async function applyUserSession(user) {
+      state.currentUser = user;
+      el('loginScreen').classList.add('hidden');
+      el('appShell').classList.remove('hidden');
+
+      const isAdmin = user.role === 'admin';
+      const isVip = user.role === 'vip';
+
+      el('roleBadge').textContent = isAdmin ? 'ADMIN' : (isVip ? 'VIP' : 'SADƏ');
+      el('roleBadge').className = isAdmin
+        ? 'rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-300'
+        : (isVip
+            ? 'rounded-full bg-purple-500/20 px-2 py-0.5 text-[10px] font-bold uppercase text-purple-300'
+            : 'rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400');
+
+      el('openAdminBtn').classList.toggle('hidden', !isAdmin);
+      el('openSettingsBtn').classList.toggle('hidden', !isAdmin);
+      el('adminDbCard').classList.toggle('hidden', !isAdmin);
+
+      // Surprise permissions for current user
+      const allowedPerms = isAdmin ? ALL_PERMS : (user.perms || []);
+      const surpriseBtn = el('surpriseTabBtn');
+      const tabBar = el('tabBar');
+      if (allowedPerms.length === 0) {
+        surpriseBtn.classList.add('hidden');
+        tabBar.className = 'mb-3 grid grid-cols-3 gap-1 rounded-xl bg-slate-900/90 p-1 border border-slate-800';
+      } else {
+        surpriseBtn.classList.remove('hidden');
+        tabBar.className = 'mb-3 grid grid-cols-4 gap-1 rounded-xl bg-slate-900/90 p-1 border border-slate-800';
+      }
+
+      const sel = el('surpriseMetric');
+      sel.innerHTML = allowedPerms.map((p) => `<option value="${p}">${PERM_LABELS[p]}</option>`).join('');
+
+      document.querySelector('.tab-btn[data-tab="scores"]').click();
+      await loadTierIntoView(isVip || isAdmin ? 'vip' : 'simple');
+    }
+
+    el('loginBtn').addEventListener('click', async () => {
+      const username = el('loginUser').value.trim();
+      const password = el('loginPass').value;
+      el('loginBtn').disabled = true;
+      el('loginBtn').textContent = 'Yoxlanılır...';
+      try {
+        const res = await apiFetch('/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password })
+        });
+        state.token = res.token;
+        try { sessionStorage.setItem('tk_token', res.token); sessionStorage.setItem('tk_user_obj', JSON.stringify(res.user)); } catch (e) {}
+        el('loginError').classList.add('hidden');
+        await applyUserSession(res.user);
+      } catch (err) {
+        el('loginError').textContent = err.message;
+        el('loginError').classList.remove('hidden');
+      } finally {
+        el('loginBtn').disabled = false;
+        el('loginBtn').textContent = 'Daxil Ol';
+      }
+    });
+    el('loginPass').addEventListener('keydown', (e) => { if (e.key === 'Enter') el('loginBtn').click(); });
+
+    el('logoutBtn').addEventListener('click', () => {
+      state.currentUser = null;
+      try { sessionStorage.removeItem('tk_token'); sessionStorage.removeItem('tk_user_obj'); } catch (e) {}
+      el('appShell').classList.add('hidden');
+      el('loginScreen').classList.remove('hidden');
+      el('loginPass').value = '';
+    });
+
+    // File upload (Admin -> Server)
+    el('fileInput').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      el('loadingBar').classList.remove('hidden');
+      try {
+        const fd = new FormData();
+        fd.append('tier', state.activeTier);
+        files.forEach((f) => fd.append('files', f));
+        const res = await apiFetch('/api/upload-db', { method: 'POST', body: fd });
+        el('loadingBar').classList.add('hidden');
+        await loadTierIntoView(state.activeTier);
+        showToast(`${res.count.toLocaleString()} oyun serverə (${state.activeTier === 'vip' ? 'VIP' : 'Sadə'}) yazıldı!`);
+      } catch (err) {
+        el('loadingBar').classList.add('hidden');
+        showToast(err.message);
+      }
+    });
+
+    el('exportXlsxBtn').addEventListener('click', () => {
+      if (!state.rows.length || typeof XLSX === 'undefined') { showToast('Baza boşdur.'); return; }
+      const stdCols = ['Date', 'HomeTeam', 'AwayTeam', 'FTHG', 'FTAG', 'FTR', 'HTHG', 'HTAG', 'HTR', 'B365H', 'B365D', 'B365A'];
+      const hasStd = stdCols.every((c) => state.columns.includes(c));
+      const exportRows = hasStd ? state.rows.map((r) => Object.fromEntries(stdCols.map((c) => [c, r[c] ?? '']))) : state.rows;
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows), 'Oyunlar');
+      XLSX.writeFile(wb, `tipsking_${state.activeTier}.xlsx`);
+    });
+
+    el('resetDbBtn').addEventListener('click', async () => {
+      await apiFetch('/api/reset-db', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ tier: state.activeTier })
+      });
+      await loadTierIntoView(state.activeTier);
+      showToast('Seçili baza təmizləndi');
+    });
+
+    document.querySelectorAll('.tier-btn').forEach((btn) => {
+      btn.addEventListener('click', () => loadTierIntoView(btn.dataset.tier));
+    });
+
+    // Date & Odds filtering
+    function parseMatchDate(v) {
+      if (!v) return null;
+      const m = String(v).trim().match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{2,4})$/);
+      if (m) {
+        let yr = parseInt(m[3], 10);
+        if (yr < 100) yr += 2000;
+        const d = new Date(yr, parseInt(m[2], 10) - 1, parseInt(m[1], 10));
+        return Number.isNaN(d.getTime()) ? null : d.getTime();
+      }
+      const iso = Date.parse(String(v));
+      return Number.isNaN(iso) ? null : iso;
+    }
+
+    function getDateFilteredRows() {
+      if (!state.dateDays || !state.mapping.date) return state.rows;
+      let maxTs = 0;
+      for (const r of state.rows) {
+        const ts = parseMatchDate(r[state.mapping.date]);
+        if (ts && ts > maxTs) maxTs = ts;
+      }
+      if (!maxTs) return state.rows;
+      const cutoff = maxTs - state.dateDays * 86400000;
+      return state.rows.filter((r) => {
+        const ts = parseMatchDate(r[state.mapping.date]);
+        return ts !== null && ts >= cutoff;
+      });
+    }
+
+    function renderSurpriseList() {
+      const box = el('surpriseList');
+      const rows = getDateFilteredRows();
+      const { odd1, odd2, odd3, fthg, ftag, hthg, htag } = state.mapping;
+      const oddCol = state.surpriseSide === '1' ? odd1 : (state.surpriseSide === 'X' ? odd2 : odd3);
+
+      if (!rows.length || !oddCol) {
+        box.innerHTML = '<p class="text-xs text-slate-400">Bu bölmə üçün baza və ya əmsal sütunu mövcud deyil.</p>';
+        return;
+      }
+
+      const metric = el('surpriseMetric').value;
+      const groups = {};
+
+      for (const r of rows) {
+        const o = normalizeOdd(r[oddCol]);
+        const sc = getMatchGoals(r, fthg, ftag);
+        if (o === null || !sc) continue;
+        const key = o.toFixed(2);
+        if (!groups[key]) groups[key] = { total: 0, hits: 0 };
+        groups[key].total++;
+
+        const [h, a] = sc;
+        const htSc = getMatchGoals(r, hthg, htag);
+
+        if (metric === 'over25') {
+          if (h + a > 2) groups[key].hits++;
+        } else if (metric === 'btts') {
+          if (h > 0 && a > 0) groups[key].hits++;
+        } else if (metric === 'ht_gg') {
+          if (htSc && htSc[0] > 0 && htSc[1] > 0) groups[key].hits++;
+        } else if (metric === 'h2_gg') {
+          if (htSc && (h - htSc[0]) > 0 && (a - htSc[1]) > 0) groups[key].hits++;
+        } else if (metric === 'both_gg') {
+          if (htSc && htSc[0] > 0 && htSc[1] > 0 && (h - htSc[0]) > 0 && (a - htSc[1]) > 0) groups[key].hits++;
+        } else if (metric === 'comeback') {
+          if (htSc) {
+            const htRes = htSc[0] > htSc[1] ? '1' : (htSc[0] < htSc[1] ? '2' : 'X');
+            const ftRes = h > a ? '1' : (h < a ? '2' : 'X');
+            if ((htRes === '1' && ftRes === '2') || (htRes === '2' && ftRes === '1')) groups[key].hits++;
+          }
+        }
+      }
+
+      const ranked = Object.entries(groups)
+        .filter(([, v]) => v.total >= 5 && v.hits > 0)
+        .map(([odd, v]) => ({ odd, total: v.total, hits: v.hits, pct: (v.hits / v.total) * 100 }))
+        .sort((a, b) => b.pct - a.pct || b.hits - a.hits)
+        .slice(0, 15);
+
+      if (!ranked.length) {
+        box.innerHTML = '<p class="text-xs text-slate-400">Seçilən meyar üzrə kifayət qədər oyun tapılmadı.</p>';
+        return;
+      }
+
+      const sideLabel = state.surpriseSide === '1' ? 'Ev (1)' : (state.surpriseSide === 'X' ? 'X' : 'Dep (2)');
+      box.innerHTML = ranked.map((item) => `
+        <button type="button" data-pick-odd="${item.odd}" class="surprise-pick flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-left active:scale-[0.99] transition">
+          <div>
+            <span class="text-xs font-extrabold text-white">${sideLabel}: ${item.odd}</span>
+            <p class="text-[11px] text-slate-400">${item.hits} / ${item.total} oyun</p>
+          </div>
+          <span class="rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-300">${item.pct.toFixed(1)}%</span>
+        </button>
+      `).join('');
+
+      box.querySelectorAll('.surprise-pick').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          el('odd1Input').value = state.surpriseSide === '1' ? btn.dataset.pickOdd : '';
+          el('odd2Input').value = state.surpriseSide === 'X' ? btn.dataset.pickOdd : '';
+          el('odd3Input').value = state.surpriseSide === '2' ? btn.dataset.pickOdd : '';
+          document.querySelector('.tab-btn[data-tab="scores"]').click();
+          runAnalysis();
+        });
+      });
+    }
+
+    function runAnalysis() {
+      const q1 = normalizeOdd(el('odd1Input').value);
+      const q2 = normalizeOdd(el('odd2Input').value);
+      const q3 = normalizeOdd(el('odd3Input').value);
+      if (q1 === null && q2 === null && q3 === null) { showToast('Ən azı bir əmsal yazın.'); return; }
+
+      const { odd1, odd2, odd3 } = state.mapping;
+      const tol = state.tolerance;
+      const basePool = getDateFilteredRows();
+      const matches = basePool.filter((r) => {
+        if (q1 !== null && odd1) { const v = normalizeOdd(r[odd1]); if (v === null || Math.abs(v - q1) > tol + 1e-6) return false; }
+        if (q2 !== null && odd2) { const v = normalizeOdd(r[odd2]); if (v === null || Math.abs(v - q2) > tol + 1e-6) return false; }
+        if (q3 !== null && odd3) { const v = normalizeOdd(r[odd3]); if (v === null || Math.abs(v - q3) > tol + 1e-6) return false; }
+        return true;
+      });
+
+      state.filtered = matches;
+      state.displayLimit = 50;
+      renderResults(matches, q1, q2, q3);
+    }
+
+    function renderResults(matches, q1, q2, q3) {
+      const total = matches.length;
+      el('matchedCountPill').textContent = `${total.toLocaleString()} oyun`;
+
+      const { fthg, ftag, hthg, htag } = state.mapping;
+      const ftCounts = {}, htCounts = {};
+      const htFtKeys = ['1/1', '1/X', '1/2', 'X/1', 'X/X', 'X/2', '2/1', '2/X', '2/2'];
+      const htFtCounts = Object.fromEntries(htFtKeys.map((k) => [k, 0]));
+      let htFtParsed = 0, w1 = 0, draw = 0, w2 = 0, over25 = 0, btts = 0, parsed = 0;
+      const outcomeCode = (h, a) => (h > a ? '1' : (h === a ? 'X' : '2'));
+
+      matches.forEach((r) => {
+        const sc = getMatchGoals(r, fthg, ftag);
+        const ftStr = sc ? `${sc[0]}-${sc[1]}` : (fthg ? formatScore(r[fthg]) : '-');
+        ftCounts[ftStr] = (ftCounts[ftStr] || 0) + 1;
+
+        const htSc = getMatchGoals(r, hthg, htag);
+        if (htSc) {
+          const htStr = `${htSc[0]}-${htSc[1]}`;
+          htCounts[htStr] = (htCounts[htStr] || 0) + 1;
+        }
+
+        if (sc) {
+          parsed++;
+          const [h, a] = sc;
+          if (h > a) w1++; else if (h === a) draw++; else w2++;
+          if (h + a > 2) over25++;
+          if (h > 0 && a > 0) btts++;
+          if (htSc) {
+            const key = `${outcomeCode(htSc[0], htSc[1])}/${outcomeCode(h, a)}`;
+            if (htFtCounts[key] !== undefined) { htFtCounts[key]++; htFtParsed++; }
+          }
+        }
+      });
+
+      const pct = (n) => (parsed > 0 ? `${((n / parsed) * 100).toFixed(1)}%` : '0%');
+      el('kpiHome').textContent = pct(w1);
+      el('kpiDraw').textContent = pct(draw);
+      el('kpiAway').textContent = pct(w2);
+      el('kpiOver').textContent = pct(over25);
+      el('kpiBtts').textContent = pct(btts);
+
+      const sortedFt = Object.entries(ftCounts).sort((a, b) => b[1] - a[1]);
+      if (total === 0) {
+        el('aiInsightText').textContent = 'Bu əmsala uyğun oyun tapılmadı. Toleransı (±0.03) artırıb yoxlaya bilərsiniz.';
+        el('scoresList').innerHTML = '<p class="text-xs text-slate-400">Nəticə yoxdur.</p>';
+        el('htFtGrid').innerHTML = '<p class="col-span-3 text-xs text-slate-400">Nəticə yoxdur.</p>';
+        el('htList').innerHTML = '<p class="text-xs text-slate-400">Nəticə yoxdur.</p>';
+        el('matchesList').innerHTML = '<p class="text-xs text-slate-400">Nəticə yoxdur.</p>';
+        el('loadMoreBtn').classList.add('hidden');
+        updateChart([]);
+        return;
+      }
+
+      const oddParts = [];
+      if (q1 !== null) oddParts.push(`1: ${q1.toFixed(2)}`);
+      if (q2 !== null) oddParts.push(`X: ${q2.toFixed(2)}`);
+      if (q3 !== null) oddParts.push(`2: ${q3.toFixed(2)}`);
+      const tolNote = state.tolerance > 0 ? ` (±${state.tolerance.toFixed(2)})` : '';
+      const oddLabel = oddParts.length ? `${oddParts.join(' / ')}${tolNote} əmsalında` : 'Seçilən əmsallarda';
+
+      const topScore = sortedFt[0];
+      const topPct = ((topScore[1] / total) * 100).toFixed(1);
+      const dominant = w1 >= draw && w1 >= w2 ? 'Ev qələbəsi (1)' : (draw >= w2 ? 'Heç-heçə (X)' : 'Qonaq qələbəsi (2)');
+      const topHtFt = Object.entries(htFtCounts).sort((a, b) => b[1] - a[1])[0];
+      const htFtText = htFtParsed > 0 && topHtFt
+        ? ` Ən çox HT/FT: <strong class="text-cyan-400">${topHtFt[0]}</strong> (${((topHtFt[1] / htFtParsed) * 100).toFixed(1)}%), 1/2: <strong>${htFtCounts['1/2']}</strong>, 2/1: <strong>${htFtCounts['2/1']}</strong>.`
+        : '';
+
+      el('aiInsightText').innerHTML = `${oddLabel} cəmi <strong>${total}</strong> oyun tapıldı. Ən çox hesab <strong class="text-emerald-400">${topScore[0]}</strong> (${topScore[1]} dəfə, ${topPct}%). Tendensiya: <strong>${dominant}</strong>, Üst 2.5: <strong>${pct(over25)}</strong>.${htFtText}`;
+
+      el('scoresList').innerHTML = sortedFt.slice(0, 25).map(([score, cnt], idx) => {
+        const p = ((cnt / total) * 100).toFixed(1);
+        const barColor = idx === 0 ? 'bg-emerald-400' : (idx < 3 ? 'bg-cyan-400' : 'bg-slate-500');
+        return `
+          <div>
+            <div class="mb-1 flex items-center justify-between text-xs">
+              <span class="font-bold text-white">${score}</span>
+              <span class="text-slate-300"><strong class="text-white">${cnt}</strong> oyun (${p}%)</span>
+            </div>
+            <div class="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+              <div class="h-full rounded-full ${barColor}" style="width: ${Math.max(3, parseFloat(p))}%"></div>
+            </div>
+          </div>`;
+      }).join('');
+
+      el('htFtGrid').innerHTML = htFtKeys.map((key) => {
+        const cnt = htFtCounts[key];
+        const p = htFtParsed > 0 ? ((cnt / htFtParsed) * 100).toFixed(1) : '0.0';
+        const isSurp = key === '1/2' || key === '2/1';
+        return `
+          <div class="rounded-xl border ${isSurp ? 'border-amber-500/35 bg-amber-500/10' : 'border-slate-800 bg-slate-900/80'} p-2.5 text-center">
+            <p class="text-xs font-extrabold ${isSurp ? 'text-amber-300' : 'text-emerald-400'}">${key}</p>
+            <p class="mt-0.5 text-sm font-extrabold text-white">${p}%</p>
+            <p class="text-[10px] text-slate-400">${cnt} oyun</p>
+          </div>`;
+      }).join('');
+
+      const sortedHt = Object.entries(htCounts).sort((a, b) => b[1] - a[1]);
+      el('htList').innerHTML = sortedHt.length
+        ? sortedHt.slice(0, 12).map(([score, cnt]) => `
+            <div class="flex items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2 text-xs">
+              <span class="font-bold text-slate-100">İlk hissə: ${score}</span>
+              <span class="text-emerald-400 font-semibold">${cnt} oyun (${((cnt / total) * 100).toFixed(1)}%)</span>
+            </div>`).join('')
+        : '<p class="text-xs text-slate-400">İlk hissə sütunu yoxdur.</p>';
+
+      updateChart(sortedFt.slice(0, 8));
+      renderMatchesList();
+    }
+
+    function updateChart(topItems) {
+      const ctx = el('scoreChart').getContext('2d');
+      if (state.chart) state.chart.destroy();
+      state.chart = new Chart(ctx, {
+        type: 'bar',
+        data: { labels: topItems.map((x) => x[0]), datasets: [{ data: topItems.map((x) => x[1]), backgroundColor: '#10b981', borderRadius: 8 }] },
+        options: {
+          responsive: true, maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { ticks: { color: '#cbd5e1', font: { weight: 'bold' } }, grid: { display: false } },
+            y: { ticks: { color: '#94a3b8' }, grid: { color: 'rgba(148,163,184,0.1)' } }
+          }
+        }
+      });
+    }
+
+    function renderMatchesList() {
+      const q = el('clubFilterInput').value.trim().toLowerCase();
+      const { date, home, away, hthg, htag, fthg, ftag, odd1, odd2, odd3 } = state.mapping;
+      let list = state.filtered;
+      if (q) list = list.filter((r) => `${home ? r[home] : ''} ${away ? r[away] : ''}`.toLowerCase().includes(q));
+      const slice = list.slice(0, state.displayLimit);
+      el('matchesList').innerHTML = slice.map((r) => {
+        const clubs = home && away ? `${r[home]} - ${r[away]}` : (home ? r[home] : 'Oyun');
+        const dt = date && r[date] ? `${r[date]} • ` : '';
+        const htSc = getMatchGoals(r, hthg, htag);
+        const ftSc = getMatchGoals(r, fthg, ftag);
+        const htVal = htSc ? `${htSc[0]}-${htSc[1]}` : '-';
+        const ftVal = ftSc ? `${ftSc[0]}-${ftSc[1]}` : '-';
+        const oddsArr = [odd1 ? r[odd1] : null, odd2 ? r[odd2] : null, odd3 ? r[odd3] : null].filter((v) => v !== null && v !== '');
+        return `
+          <div class="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3 py-2.5">
+            <div class="min-w-0 flex-1">
+              <p class="truncate text-xs font-bold text-white">${clubs}</p>
+              <p class="mt-0.5 text-[11px] text-slate-400">${dt}Əmsal: ${oddsArr.join(' / ')}</p>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <div class="rounded-lg bg-slate-800/90 px-2 py-1 text-center"><p class="text-[9px] font-semibold uppercase text-slate-400">İH</p><p class="text-xs font-bold text-slate-200">${htVal}</p></div>
+              <div class="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-center"><p class="text-[9px] font-semibold uppercase text-emerald-300">Yekun</p><p class="text-xs font-extrabold text-emerald-400">${ftVal}</p></div>
+            </div>
+          </div>`;
+      }).join('') || '<p class="text-xs text-slate-400">Uyğun oyun tapılmadı.</p>';
+      el('loadMoreBtn').classList.toggle('hidden', list.length <= state.displayLimit);
+    }
+
+    // Admin Panel logic (Server API)
+    async function renderAccountsList() {
+      try {
+        const res = await apiFetch('/api/accounts');
+        state.accounts = res.accounts || [];
+      } catch (e) {}
+      const box = el('accountsList');
+      box.innerHTML = state.accounts.map((acc) => {
+        const isAdm = acc.role === 'admin';
+        const roleTag = isAdm ? 'ADMIN' : (acc.role === 'vip' ? 'VIP Üzv' : 'Sadə Üzv');
+        const permChips = isAdm ? '' : ALL_PERMS.map((p) => {
+          const active = (acc.perms || []).includes(p);
+          const shortName = p === 'comeback' ? '1/2-2/1' : (p === 'ht_gg' ? '1H GG' : (p === 'h2_gg' ? '2H GG' : (p === 'both_gg' ? 'HT+2H' : (p === 'over25' ? 'Üst2.5' : 'FT GG'))));
+          return `<button type="button" data-user="${acc.username}" data-perm="${p}" class="toggle-perm rounded-md px-2 py-0.5 text-[10px] font-bold ${active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-slate-800 text-slate-500'}">${shortName}</button>`;
+        }).join('');
+        return `
+          <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <span class="text-xs font-extrabold text-white">${acc.username}</span>
+                <span class="ml-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-amber-300">${roleTag}</span>
+                <span class="ml-1 text-[10px] text-slate-500">(${acc.password})</span>
+                ${isAdm ? '' : `<p class="mt-0.5 text-[10px] text-slate-400">IP: ${acc.boundIp || 'Hələ bağlanmayıb'}</p>`}
+              </div>
+              ${isAdm ? '' : `<div class="flex items-center gap-2">${acc.boundIp ? `<button type="button" data-reset-ip="${acc.username}" class="reset-ip text-[10px] font-bold text-cyan-400">IP Sıfırla</button>` : ''}<button type="button" data-del="${acc.username}" class="del-acc text-[11px] font-bold text-rose-400">Sil</button></div>`}
+            </div>
+            ${isAdm ? '' : `<div class="mt-2 flex flex-wrap gap-1">${permChips}</div>`}
+          </div>`;
+      }).join('');
+
+      box.querySelectorAll('.toggle-perm').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const acc = state.accounts.find((a) => a.username === btn.dataset.user);
+          if (!acc) return;
+          const p = btn.dataset.perm;
+          let perms = acc.perms || [];
+          perms = perms.includes(p) ? perms.filter((x) => x !== p) : [...perms, p];
+          await apiFetch(`/api/accounts/${encodeURIComponent(acc.username)}/perms`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ perms })
+          });
+          await renderAccountsList();
+        });
+      });
+
+      box.querySelectorAll('.reset-ip').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await apiFetch(`/api/accounts/${encodeURIComponent(btn.dataset.resetIp)}/reset-ip`, { method: 'POST' });
+          await renderAccountsList();
+          showToast('IP kilidi sıfırlandı');
+        });
+      });
+
+      box.querySelectorAll('.del-acc').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await apiFetch(`/api/accounts/${encodeURIComponent(btn.dataset.del)}`, { method: 'DELETE' });
+          await renderAccountsList();
+          showToast('Hesab silindi');
+        });
+      });
+    }
+
+    el('openAdminBtn').addEventListener('click', async () => {
+      await renderAccountsList();
+      el('adminModal').classList.remove('hidden');
+      el('adminModal').classList.add('flex');
+    });
+    el('closeAdminBtn').addEventListener('click', () => {
+      el('adminModal').classList.add('hidden');
+      el('adminModal').classList.remove('flex');
+    });
+
+    el('createAccBtn').addEventListener('click', async () => {
+      const username = el('newAccUser').value.trim();
+      const password = el('newAccPass').value.trim();
+      const role = el('newAccRole').value;
+      const perms = Array.from(document.querySelectorAll('.new-perm:checked')).map((c) => c.value);
+      try {
+        await apiFetch('/api/accounts', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password, role, perms })
+        });
+        el('newAccUser').value = '';
+        el('newAccPass').value = '';
+        await renderAccountsList();
+        showToast(`${username} hesabı yaradıldı!`);
+      } catch (err) { showToast(err.message); }
+    });
+
+    // Controls
+    el('searchBtn').addEventListener('click', runAnalysis);
+    el('odd1Input').addEventListener('keydown', (e) => { if (e.key === 'Enter') runAnalysis(); });
+    el('clearOddsBtn').addEventListener('click', () => { el('odd1Input').value = ''; el('odd2Input').value = ''; el('odd3Input').value = ''; });
+    el('clubFilterInput').addEventListener('input', renderMatchesList);
+    el('loadMoreBtn').addEventListener('click', () => { state.displayLimit += 50; renderMatchesList(); });
+    el('surpriseMetric').addEventListener('change', renderSurpriseList);
+
+    document.querySelectorAll('.side-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.surpriseSide = btn.dataset.side;
+        document.querySelectorAll('.side-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'side-btn rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300'
+            : 'side-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400';
+        });
+        renderSurpriseList();
+      });
+    });
+
+    document.querySelectorAll('.tol-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.tolerance = parseFloat(btn.dataset.tol);
+        document.querySelectorAll('.tol-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'tol-btn rounded-md bg-emerald-500/20 px-2 py-1 text-[11px] font-semibold text-emerald-300'
+            : 'tol-btn rounded-md px-2 py-1 text-[11px] font-semibold text-slate-400';
+        });
+        if (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim()) runAnalysis();
+      });
+    });
+
+    document.querySelectorAll('.date-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.dateDays = parseInt(btn.dataset.days, 10);
+        document.querySelectorAll('.date-btn').forEach((b) => {
+          b.className = b === btn
+            ? 'date-btn rounded-md bg-emerald-500/20 px-2.5 py-1 text-[11px] font-semibold text-emerald-300'
+            : 'date-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400';
+        });
+        renderSurpriseList();
+        if (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim()) runAnalysis();
+      });
+    });
+
+    document.querySelectorAll('.tab-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll('.tab-btn').forEach((b) => {
+          b.className = b.dataset.tab === 'surprise'
+            ? 'tab-btn rounded-lg py-2 text-xs font-semibold text-amber-300'
+            : 'tab-btn rounded-lg py-2 text-xs font-semibold text-slate-400';
+        });
+        btn.className = 'tab-btn rounded-lg bg-slate-800 py-2 text-xs font-bold text-white shadow';
+        document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+        el(`tab-${target}`).classList.remove('hidden');
+        if (target === 'surprise') renderSurpriseList();
+      });
+    });
+
+    el('openSettingsBtn').addEventListener('click', () => { el('settingsModal').classList.remove('hidden'); el('settingsModal').classList.add('flex'); });
+    el('closeSettingsBtn').addEventListener('click', () => { el('settingsModal').classList.add('hidden'); el('settingsModal').classList.remove('flex'); });
+    el('applyColsBtn').addEventListener('click', async () => {
+      const m = {
+        date: el('colDate').value, home: el('colHome').value, away: el('colAway').value,
+        hthg: el('colHthg').value, htag: el('colHtag').value,
+        fthg: el('colFthg').value, ftag: el('colFtag').value,
+        odd1: el('colOdd1').value, odd2: el('colOdd2').value, odd3: el('colOdd3').value
+      };
+      state.mapping = m;
+      await apiFetch('/api/mapping', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tier: state.activeTier, mapping: m }) });
+      el('settingsModal').classList.add('hidden');
+      el('settingsModal').classList.remove('flex');
+      renderSurpriseList();
+      if (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim()) runAnalysis();
+    });
+
+    // Init session
+    (async () => {
+      try {
+        const tok = sessionStorage.getItem('tk_token');
+        const uStr = sessionStorage.getItem('tk_user_obj');
+        if (tok && uStr) {
+          state.token = tok;
+          await applyUserSession(JSON.parse(uStr));
+        }
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>
