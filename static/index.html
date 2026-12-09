@@ -150,6 +150,40 @@
     </section>
 
     <!-- Search Odds Card -->
+    <!-- Bugünkü Bülten (Başlamayan Oyunlar - Bet365 Açılış) -->
+    <section id="bulletinSection" class="glass-card mb-4 rounded-2xl p-4">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h2 class="text-xs font-extrabold uppercase tracking-wider text-amber-400">2 Günlük Bülten (Bet365 Açılış)</h2>
+          <p id="bulletinMeta" class="text-[11px] text-slate-400">Başlamayan oyunlar yüklənir...</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="refreshBulletinBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 active:scale-95 transition">Yenilə</button>
+          <button id="toggleBulletinBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 active:scale-95 transition">Gizlət</button>
+        </div>
+      </div>
+      <div id="bulletinBody" class="mt-2.5">
+        <div class="mb-2 flex items-center gap-1.5">
+          <button type="button" data-bday="all" class="bday-btn rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition">Hamısı</button>
+          <button type="button" data-bday="today" class="bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition">Bu gün</button>
+          <button type="button" data-bday="tomorrow" class="bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition">Sabah</button>
+        </div>
+        <input id="bulletinFilter" type="text" placeholder="Komanda və ya liqa axtar..." class="mb-2 w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none" />
+        <div id="bulletinList" class="max-h-72 space-y-1.5 overflow-y-auto pr-1"></div>
+      </div>
+    </section>
+
+    <!-- Selected Match Banner -->
+    <div id="selectedMatchBanner" class="mb-3 hidden rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs">
+      <div class="flex items-center justify-between gap-2">
+        <div class="min-w-0">
+          <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Seçilmiş Oyun (Açılış Əmsalı)</p>
+          <p id="selectedMatchTitle" class="truncate font-bold text-white"></p>
+        </div>
+        <span id="selectedMatchOdds" class="shrink-0 rounded-lg bg-slate-900/80 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300"></span>
+      </div>
+    </div>
+
     <section class="glass-card mb-4 rounded-2xl p-4">
       <div class="mb-2.5 flex items-center justify-between">
         <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Bet365 Əmsalı Yaz</span>
@@ -1200,6 +1234,104 @@
     });
 
     // Controls
+
+    let bulletinMatches = [];
+    let bulletinDayFilter = 'all';
+
+    function updateBulletinDayButtons() {
+      const todayCount = bulletinMatches.filter((m) => m.day === 'today').length;
+      const tomorrowCount = bulletinMatches.filter((m) => m.day === 'tomorrow').length;
+      document.querySelectorAll('.bday-btn').forEach((btn) => {
+        const key = btn.dataset.bday;
+        const active = key === bulletinDayFilter;
+        if (key === 'all') btn.textContent = `Hamısı (${bulletinMatches.length})`;
+        if (key === 'today') btn.textContent = `Bu gün (${todayCount})`;
+        if (key === 'tomorrow') btn.textContent = `Sabah (${tomorrowCount})`;
+        btn.className = active
+          ? 'bday-btn rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition'
+          : 'bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition';
+      });
+    }
+
+    function renderBulletin() {
+      updateBulletinDayButtons();
+      const q = (el('bulletinFilter').value || '').trim().toLowerCase();
+      const list = el('bulletinList');
+      const byDay = bulletinDayFilter === 'all'
+        ? bulletinMatches
+        : bulletinMatches.filter((m) => (m.day || 'today') === bulletinDayFilter);
+      const filtered = q
+        ? byDay.filter((m) => (`${m.home} ${m.away} ${m.league} ${m.dayLabel || ''}`).toLowerCase().includes(q))
+        : byDay;
+
+      if (!filtered.length) {
+        list.innerHTML = '<p class="py-3 text-center text-xs text-slate-400">Seçilmiş gün üçün bülten oyunu yoxdur.</p>';
+        return;
+      }
+
+      list.innerHTML = filtered.map((m) => {
+        const dayBadge = m.day === 'tomorrow'
+          ? '<span class="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">Sabah</span>'
+          : '<span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">Bu gün</span>';
+        return `
+        <button type="button" data-bidx="${bulletinMatches.indexOf(m)}" class="bulletin-item w-full rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-left hover:border-amber-400/50 active:scale-[0.99] transition">
+          <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+            <span class="truncate font-semibold text-amber-300/90">${m.league || 'Futbol'}</span>
+            <span class="flex shrink-0 items-center gap-1.5 font-mono">${dayBadge}<span>${m.time || ''}</span></span>
+          </div>
+          <div class="mt-0.5 flex items-center justify-between gap-2">
+            <span class="truncate text-xs font-bold text-white">${m.home} - ${m.away}</span>
+            <span class="shrink-0 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300">${Number(m.open1).toFixed(2)} | ${Number(m.openX).toFixed(2)} | ${Number(m.open2).toFixed(2)}</span>
+          </div>
+        </button>`;
+      }).join('');
+
+      list.querySelectorAll('.bulletin-item').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const m = bulletinMatches[Number(btn.dataset.bidx)];
+          if (!m) return;
+          el('odd1Input').value = Number(m.open1).toFixed(2);
+          el('odd2Input').value = Number(m.openX).toFixed(2);
+          el('odd3Input').value = Number(m.open2).toFixed(2);
+          const dayTxt = m.dayLabel ? `${m.dayLabel} · ` : '';
+          el('selectedMatchTitle').textContent = `${dayTxt}${m.home} - ${m.away} (${m.league || ''})`;
+          el('selectedMatchOdds').textContent = `1: ${Number(m.open1).toFixed(2)} | X: ${Number(m.openX).toFixed(2)} | 2: ${Number(m.open2).toFixed(2)}`;
+          el('selectedMatchBanner').classList.remove('hidden');
+          runAnalysis();
+          const activePanel = document.querySelector('.tab-panel:not(.hidden)') || el('aiInsightCard');
+          activePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+    }
+
+    async function loadBulletin(force = false) {
+      try {
+        const res = await apiFetch(force ? '/api/upcoming?refresh=1' : '/api/upcoming');
+        bulletinMatches = res.matches || [];
+        el('bulletinMeta').textContent = bulletinMatches.length
+          ? `${bulletinMatches.length} oyun · Yenilənmə: ${res.updatedAt || res.date || ''}`
+          : 'Bülten boşdur';
+        renderBulletin();
+      } catch (e) {
+        el('bulletinMeta').textContent = 'Bülten yüklənmədi';
+      }
+    }
+
+    document.querySelectorAll('.bday-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        bulletinDayFilter = btn.dataset.bday || 'all';
+        renderBulletin();
+      });
+    });
+
+    el('bulletinFilter').addEventListener('input', renderBulletin);
+    el('refreshBulletinBtn').addEventListener('click', () => loadBulletin(true));
+    el('toggleBulletinBtn').addEventListener('click', () => {
+      const body = el('bulletinBody');
+      const hidden = body.classList.toggle('hidden');
+      el('toggleBulletinBtn').textContent = hidden ? 'Göstər' : 'Gizlət';
+    });
+
     el('searchBtn').addEventListener('click', runAnalysis);
     el('odd1Input').addEventListener('keydown', (e) => { if (e.key === 'Enter') runAnalysis(); });
     el('clearOddsBtn').addEventListener('click', () => { el('odd1Input').value = ''; el('odd2Input').value = ''; el('odd3Input').value = ''; });
