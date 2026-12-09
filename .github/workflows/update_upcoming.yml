@@ -1,0 +1,31 @@
+name: Update 2-Day Bulletin
+
+on:
+  schedule:
+    - cron: '0 20 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  bulletin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: |
+          pip install playwright beautifulsoup4
+          playwright install chromium
+      - name: Fetch 2-day bulletin
+        run: python upcoming_updater.py
+      - name: Save bulletin to repo
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/bugun_oyunlar.json
+          git diff --staged --quiet || git commit -m "Auto update 2-day bugun_oyunlar.json"
+          git push
