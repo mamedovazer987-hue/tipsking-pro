@@ -339,6 +339,44 @@ def api_upload_db(user, accounts):
     return jsonify({"count": len(combined), "added": len(combined), "tier": tier})
 
 
+
+GITHUB_UPCOMING_URL = os.environ.get(
+    "GITHUB_UPCOMING_URL",
+    "https://raw.githubusercontent.com/mamedovazer987-hue/tipsking-pro/main/data/bugun_oyunlar.json",
+)
+_UPCOMING_CACHE = {"ts": 0, "payload": None}
+
+
+@app.route("/api/upcoming", methods=["GET"])
+@auth_required(admin_only=False)
+def api_upcoming(user, accounts):
+    now = time.time()
+    force = request.args.get("refresh") == "1"
+    if not force and _UPCOMING_CACHE["payload"] and (now - _UPCOMING_CACHE["ts"]) < 300:
+        return jsonify(_UPCOMING_CACHE["payload"])
+
+    payload = None
+    try:
+        req = urllib.request.Request(GITHUB_UPCOMING_URL, headers={"User-Agent": "TipsKingPro/1.0"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status == 200:
+                payload = json.loads(resp.read().decode("utf-8"))
+    except Exception:
+        pass
+
+    local_json = os.path.join(DATA_DIR, "bugun_oyunlar.json")
+    if payload is None and os.path.exists(local_json):
+        with open(local_json, "r", encoding="utf-8") as f:
+            payload = json.load(f)
+
+    if payload is None:
+        payload = {"date": "", "updatedAt": "", "count": 0, "matches": []}
+
+    _UPCOMING_CACHE["ts"] = now
+    _UPCOMING_CACHE["payload"] = payload
+    return jsonify(payload)
+
+
 @app.route("/api/sync-github", methods=["POST"])
 @auth_required(admin_only=True)
 def api_sync_github(user, accounts):
