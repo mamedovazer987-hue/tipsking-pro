@@ -3,6 +3,8 @@ import io
 import json
 import os
 import secrets
+import time
+import urllib.request
 from functools import wraps
 
 import openpyxl
@@ -45,6 +47,101 @@ def load_accounts():
 def save_accounts(accounts):
     with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
         json.dump(accounts, f, ensure_ascii=False, indent=2)
+
+
+
+GITHUB_XLSX_URL = os.environ.get(
+    "GITHUB_XLSX_URL",
+    "https://raw.githubusercontent.com/mamedovazer987-hue/tipsking-pro/main/data/yeni_oyunlar.xlsx",
+)
+_LAST_GITHUB_SYNC = 0
+
+
+def parse_xlsx_bytes(raw):
+    wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
+    ws = wb.active
+    it = ws.iter_rows(values_only=True)
+    headers = [str(h).strip() if h is not None else "" for h in next(it, [])]
+    rows = []
+    for row in it:
+        if not any(v is not None and str(v).strip() != "" for v in row):
+            continue
+        obj = {}
+        for idx, h in enumerate(headers):
+            if not h:
+                continue
+            val = row[idx] if idx < len(row) else ""
+            obj[h] = "" if val is None else (val.strftime("%d/%m/%Y") if hasattr(val, "strftime") else val)
+        rows.append(obj)
+    return rows, [h for h in headers if h]
+
+
+def merge_rows_into_tier(tier, new_rows, new_cols):
+    if tier == "vip":
+        sync_github_to_vip(force=False)
+    db = load_tier_db(tier)
+    existing = db.get("rows", [])
+    cols = db.get("columns") or new_cols
+    mapping = db.get("mapping") or auto_detect_mapping(cols)
+
+    d_col = mapping.get("date") or "Date"
+    h_col = mapping.get("home") or "HomeTeam"
+    a_col = mapping.get("away") or "AwayTeam"
+
+    seen = set()
+    for r in existing:
+        seen.add((
+            str(r.get(d_col, "")).strip(),
+            str(r.get(h_col, "")).strip().lower(),
+            str(r.get(a_col, "")).strip().lower(),
+        ))
+
+    added = 0
+    for r in new_rows:
+        key = (
+            str(r.get(d_col, r.get("Date", ""))).strip(),
+            str(r.get(h_col, r.get("HomeTeam", ""))).strip().lower(),
+            str(r.get(a_col, r.get("AwayTeam", ""))).strip().lower(),
+        )
+        if key in seen:
+            continue
+        existing.append(r)
+        seen.add(key)
+        added += 1
+
+    if added > 0 or not db.get("rows"):
+        save_tier_db(tier, {"rows": existing, "columns": cols, "mapping": mapping})
+    return len(existing), added
+
+
+def sync_github_to_vip(force=False):
+    global _LAST_GITHUB_SYNC
+    now = time.time()
+    if not force and (now - _LAST_GITHUB_SYNC) < 600:
+        return 0, 0
+    _LAST_GITHUB_SYNC = now
+
+    raw = None
+    local_xlsx = os.path.join(DATA_DIR, "yeni_oyunlar.xlsx")
+    try:
+        req = urllib.request.Request(GITHUB_XLSX_URL, headers={"User-Agent": "TipsKingPro/1.0"})
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            if resp.status == 200:
+                raw = resp.read()
+    except Exception:
+        pass
+
+    if raw is None and os.path.exists(local_xlsx):
+        with open(local_xlsx, "rb") as f:
+            raw = f.read()
+
+    if not raw:
+        return len(load_tier_db("vip").get("rows", [])), 0
+
+    rows, cols = parse_xlsx_bytes(raw)
+    if not rows:
+        return len(load_tier_db("vip").get("rows", [])), 0
+    return merge_rows_into_tier("vip", rows, cols)
 
 
 def load_tier_db(tier):
@@ -232,9 +329,21 @@ def api_upload_db(user, accounts):
     if not combined:
         return jsonify({"error": "Fayllarda oyun tapılmadı"}), 400
 
+    mode = request.form.get("mode", "replace")
+    if mode == "append":
+        total, added = merge_rows_into_tier(tier, combined, cols)
+        return jsonify({"count": total, "added": added, "tier": tier})
+
     mapping = auto_detect_mapping(cols)
     save_tier_db(tier, {"rows": combined, "columns": cols, "mapping": mapping})
-    return jsonify({"count": len(combined), "tier": tier})
+    return jsonify({"count": len(combined), "added": len(combined), "tier": tier})
+
+
+@app.route("/api/sync-github", methods=["POST"])
+@auth_required(admin_only=True)
+def api_sync_github(user, accounts):
+    total, added = sync_github_to_vip(force=True)
+    return jsonify({"count": total, "added": added, "tier": "vip"})
 
 
 @app.route("/api/mapping", methods=["POST"])
