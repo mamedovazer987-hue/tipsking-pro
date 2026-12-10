@@ -8,6 +8,27 @@ from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
 OUTPUT_JSON = os.environ.get("OUTPUT_UPCOMING_JSON", "data/bugun_oyunlar.json")
+PROXY_URL = os.environ.get("PROXY_URL", "").strip()
+
+
+def parse_proxy_config(raw):
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    # Support Webshare "ip:port:user:pass" format as well as "http://user:pass@ip:port"
+    if "://" not in raw and raw.count(":") == 3:
+        host, port, user, pwd = raw.split(":", 3)
+        return {"server": f"http://{host}:{port}", "username": user, "password": pwd}
+    if "://" not in raw:
+        raw = "http://" + raw
+    from urllib.parse import urlparse
+    u = urlparse(raw)
+    cfg = {"server": f"{u.scheme}://{u.hostname}:{u.port}"}
+    if u.username:
+        cfg["username"] = u.username
+    if u.password:
+        cfg["password"] = u.password
+    return cfg
 MAX_PER_DAY = int(os.environ.get("MAX_UPCOMING_PER_DAY", "350"))
 BAKU_TZ = timezone(timedelta(hours=4))
 UA = (
@@ -221,6 +242,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
     day_matches = []
     date_str = target_dt.strftime("%d.%m.%Y")
     api_blocked = False
+    consec_429 = 0
 
     for kickoff, league, home, away, match_id, page_odds in candidates:
         if len(day_matches) >= MAX_PER_DAY:
@@ -233,13 +255,18 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
             try:
                 r = fetch_odds_via_browser(page, match_id)
                 if r.get("status") == 200:
+                    consec_429 = 0
                     data = json.loads(r.get("text", "{}"))
                     res = extract_b365_opening_from_odds_json(data)
                     if res:
                         opening, current = res
                 elif r.get("status") == 429:
-                    print("BetExplorer /match-odds/ returned 429; using page 1X2 odds for remaining matches.")
-                    api_blocked = True
+                    consec_429 += 1
+                    if consec_429 >= 3:
+                        print("BetExplorer /match-odds/ returned 429 x3; using page 1X2 odds for remaining matches.")
+                        api_blocked = True
+                    else:
+                        time.sleep(1.5)
             except Exception:
                 pass
             time.sleep(0.35)
@@ -280,13 +307,20 @@ def scrape_upcoming():
     matches = []
     seen_ids = set()
 
+    proxy_cfg = parse_proxy_config(PROXY_URL)
+    if proxy_cfg:
+        print(f"Using proxy server: {proxy_cfg['server']}")
     with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--disable-blink-features=AutomationControlled"],
-        )
+        launch_kwargs = {
+            "headless": True,
+            "args": ["--disable-blink-features=AutomationControlled"],
+        }
+        if proxy_cfg:
+            launch_kwargs["proxy"] = proxy_cfg
+        browser = p.chromium.launch(**launch_kwargs)
         context = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900})
         page = context.new_page()
+        page.route("**/*", lambda route: route.abort() if route.request.resource_type in ("image", "media", "font", "stylesheet") else route.continue_())
 
         matches.extend(scrape_day(page, today_dt, "today", "Bu gün", seen_ids))
         matches.extend(scrape_day(page, tomorrow_dt, "tomorrow", "Sabah", seen_ids))
