@@ -1,14 +1,18 @@
+import base64
 import csv
+import hashlib
+import hmac
 import io
 import json
 import os
 import secrets
 import time
 import urllib.request
+from datetime import datetime, timedelta, timezone
 from functools import wraps
 
 import openpyxl
-from flask import Flask, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, request, send_from_directory
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 app = Flask(__name__, static_folder="static")
@@ -24,13 +28,61 @@ DB_FILES = {
 }
 
 ALL_PERMS = ["comeback", "ht_gg", "h2_gg", "both_gg", "over25", "btts"]
-SESSIONS = {}  # token -> username
+SESSIONS = {}  # legacy in-memory fallback
+SECRET_KEY = os.environ.get("SECRET_KEY", "tipsking-pro-secret-key-2026").encode("utf-8")
+
+_TIER_CACHE = {}  # tier -> {"rows": ..., "columns": ..., "mapping": ...}
+
+
+def baku_now():
+    return datetime.now(timezone(timedelta(hours=4)))
+
+
+def baku_today_str():
+    return baku_now().strftime("%Y-%m-%d")
+
+
+def make_token(username):
+    payload = json.dumps({"u": username, "ts": int(time.time())}, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+    sig = hmac.new(SECRET_KEY, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+    tok = f"{b64}.{sig}"
+    SESSIONS[tok] = username
+    return tok
+
+
+def verify_token(token):
+    if not token:
+        return None
+    if token in SESSIONS:
+        return SESSIONS[token]
+    if "." not in token:
+        return None
+    try:
+        b64, sig = token.rsplit(".", 1)
+        expected = hmac.new(SECRET_KEY, b64.encode("ascii"), hashlib.sha256).hexdigest()[:32]
+        if not hmac.compare_digest(sig, expected):
+            return None
+        pad = "=" * (-len(b64) % 4)
+        data = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
+        return data.get("u")
+    except Exception:
+        return None
 
 
 def load_accounts():
     if os.path.exists(ACCOUNTS_FILE):
         with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
             return json.load(f)
+    env_acc = os.environ.get("ACCOUNTS_JSON", "").strip()
+    if env_acc:
+        try:
+            parsed = json.loads(env_acc)
+            if isinstance(parsed, list) and parsed:
+                save_accounts(parsed)
+                return parsed
+        except Exception:
+            pass
     default = [
         {
             "username": "mamedov",
@@ -38,6 +90,7 @@ def load_accounts():
             "role": "admin",
             "perms": list(ALL_PERMS),
             "boundIp": "",
+            "expiresAt": "",
         }
     ]
     save_accounts(default)
@@ -47,7 +100,6 @@ def load_accounts():
 def save_accounts(accounts):
     with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
         json.dump(accounts, f, ensure_ascii=False, indent=2)
-
 
 
 GITHUB_RAW_BASE = os.environ.get(
@@ -110,6 +162,25 @@ def fetch_bytes_local_or_github(filename, prefer_github=False):
         with open(local_path, "rb") as f:
             return f.read()
     return None
+
+
+def load_tier_db(tier):
+    if tier in _TIER_CACHE:
+        return _TIER_CACHE[tier]
+    path = DB_FILES.get(tier)
+    if path and os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            _TIER_CACHE[tier] = data
+            return data
+    return {"rows": [], "columns": [], "mapping": None}
+
+
+def save_tier_db(tier, payload):
+    _TIER_CACHE[tier] = payload
+    path = DB_FILES[tier]
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(payload, f, ensure_ascii=False)
 
 
 def merge_rows_into_tier(tier, new_rows, new_cols, skip_sync=False):
@@ -185,18 +256,16 @@ def sync_github_to_vip(force=False):
     return total, total_added
 
 
-def load_tier_db(tier):
-    path = DB_FILES.get(tier)
-    if path and os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
-            return json.load(f)
-    return {"rows": [], "columns": [], "mapping": None}
-
-
-def save_tier_db(tier, payload):
-    path = DB_FILES[tier]
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
+def ensure_tier_loaded(tier):
+    if len(load_tier_db("vip").get("rows", [])) < 500:
+        sync_github_to_vip(force=True)
+    elif tier == "vip":
+        sync_github_to_vip(force=False)
+    if len(load_tier_db("simple").get("rows", [])) == 0:
+        for s_name in ("sade_baza.xlsx", "sade_baza.csv"):
+            _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
+            if s_added > 0:
+                break
 
 
 def get_client_ip():
@@ -206,19 +275,28 @@ def get_client_ip():
     return request.remote_addr or "unknown"
 
 
+def is_account_expired(user):
+    exp = str(user.get("expiresAt", "") or "").strip()
+    if not exp or user.get("role") == "admin":
+        return False
+    return baku_today_str() > exp
+
+
 def auth_required(admin_only=False):
     def decorator(fn):
         @wraps(fn)
         def wrapper(*args, **kwargs):
             auth = request.headers.get("Authorization", "")
             token = auth.replace("Bearer ", "").strip()
-            username = SESSIONS.get(token)
+            username = verify_token(token)
             if not username:
                 return jsonify({"error": "Giriş tələb olunur"}), 401
             accounts = load_accounts()
             user = next((a for a in accounts if a["username"] == username), None)
             if not user:
                 return jsonify({"error": "Hesab tapılmadı"}), 401
+            if is_account_expired(user):
+                return jsonify({"error": f"Hesabınızın müddəti bitib ({user.get('expiresAt')}). Adminlə əlaqə saxlayın."}), 403
             if admin_only and user["role"] != "admin":
                 return jsonify({"error": "Yalnız Admin üçündür"}), 403
             return fn(user, accounts, *args, **kwargs)
@@ -262,36 +340,88 @@ def parse_uploaded_file(file_storage):
     name = (file_storage.filename or "").lower()
     raw = file_storage.read()
     if name.endswith(".csv"):
-        text = None
-        for enc in ("utf-8-sig", "latin-1", "cp1252"):
-            try:
-                text = raw.decode(enc)
-                break
-            except Exception:
-                continue
-        if not text:
-            return [], []
-        reader = csv.DictReader(io.StringIO(text))
-        rows = [dict(r) for r in reader if any(str(v).strip() for v in r.values())]
-        cols = list(reader.fieldnames or [])
-        return rows, cols
+        return parse_csv_bytes(raw)
+    return parse_xlsx_bytes(raw)
 
-    wb = openpyxl.load_workbook(io.BytesIO(raw), read_only=True, data_only=True)
-    ws = wb.active
-    it = ws.iter_rows(values_only=True)
-    headers = [str(h).strip() if h is not None else "" for h in next(it, [])]
-    rows = []
-    for row in it:
-        if not any(v is not None and str(v).strip() != "" for v in row):
+
+def _norm_odd(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, (int, float)):
+        return float(v) if v > 0 else None
+    try:
+        n = float(str(v).strip().replace(",", "."))
+        return n if n > 0 else None
+    except Exception:
+        return None
+
+
+def _parse_int(v):
+    if v is None or v == "":
+        return None
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return int(v)
+    s = str(v).strip()
+    if s.isdigit():
+        return int(s)
+    try:
+        return int(float(s))
+    except Exception:
+        return None
+
+
+def _parse_score_pair(v):
+    if v is None:
+        return None
+    s = str(v).strip()
+    for sep in ("-", ":"):
+        if sep in s:
+            parts = s.split(sep, 1)
+            h = _parse_int(parts[0])
+            a = _parse_int(parts[1])
+            if h is not None and a is not None:
+                return (h, a)
+    return None
+
+
+def _get_goals(row, hg_col, ag_col):
+    if not hg_col:
+        return None
+    if ag_col:
+        h = _parse_int(row.get(hg_col))
+        a = _parse_int(row.get(ag_col))
+        return (h, a) if (h is not None and a is not None) else None
+    return _parse_score_pair(row.get(hg_col))
+
+
+def _parse_date_ts(v):
+    if not v:
+        return None
+    s = str(v).strip()
+    for fmt in ("%d/%m/%Y", "%d.%m.%Y", "%d-%m-%Y", "%Y-%m-%d", "%d/%m/%y", "%d.%m.%y"):
+        try:
+            return int(datetime.strptime(s, fmt).timestamp())
+        except Exception:
             continue
-        obj = {}
-        for idx, h in enumerate(headers):
-            if not h:
-                continue
-            val = row[idx] if idx < len(row) else ""
-            obj[h] = "" if val is None else (val.strftime("%d/%m/%Y") if hasattr(val, "strftime") else val)
-        rows.append(obj)
-    return rows, [h for h in headers if h]
+    return None
+
+
+def _filter_rows_by_days(rows, date_col, date_days):
+    if not date_days or not date_col:
+        return rows
+    parsed_dates = []
+    max_ts = 0
+    for r in rows:
+        ts = _parse_date_ts(r.get(date_col))
+        parsed_dates.append(ts)
+        if ts and ts > max_ts:
+            max_ts = ts
+    if not max_ts:
+        return rows
+    cutoff = max_ts - int(date_days) * 86400
+    return [r for r, ts in zip(rows, parsed_dates) if ts is not None and ts >= cutoff]
 
 
 @app.route("/")
@@ -309,6 +439,9 @@ def api_login():
     if not acc:
         return jsonify({"error": "İstifadəçi adı və ya şifrə səhvdir."}), 401
 
+    if is_account_expired(acc):
+        return jsonify({"error": f"Hesabınızın müddəti bitib ({acc.get('expiresAt')}). Adminlə əlaqə saxlayın."}), 403
+
     if acc["role"] != "admin":
         ip = get_client_ip()
         if not acc.get("boundIp"):
@@ -319,33 +452,48 @@ def api_login():
                 "error": f"Bu hesab başqa IP ({acc['boundIp']}) üzərindən aktivdir. Yalnız 1 istifadəçi girə bilər."
             }), 403
 
-    token = secrets.token_urlsafe(24)
-    SESSIONS[token] = acc["username"]
+    token = make_token(acc["username"])
     return jsonify({
         "token": token,
-        "user": {"username": acc["username"], "role": acc["role"], "perms": acc.get("perms", [])},
+        "user": {
+            "username": acc["username"],
+            "role": acc["role"],
+            "perms": acc.get("perms", []),
+            "expiresAt": acc.get("expiresAt", ""),
+        },
+    })
+
+
+def _resolve_tier(user, requested_tier):
+    if user["role"] != "admin":
+        return "vip" if user["role"] == "vip" else "simple"
+    return requested_tier if requested_tier in ("vip", "simple") else "vip"
+
+
+@app.route("/api/meta", methods=["GET"])
+@auth_required(admin_only=False)
+def api_get_meta(user, accounts):
+    tier = _resolve_tier(user, request.args.get("tier"))
+    ensure_tier_loaded(tier)
+    db = load_tier_db(tier)
+    vip_cnt = len(load_tier_db("vip").get("rows", []))
+    sim_cnt = len(load_tier_db("simple").get("rows", []))
+    cols = db.get("columns", [])
+    mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else None)
+    return jsonify({
+        "tier": tier,
+        "count": len(db.get("rows", [])),
+        "columns": cols,
+        "mapping": mapping,
+        "counts": {"vip": vip_cnt, "simple": sim_cnt},
     })
 
 
 @app.route("/api/data", methods=["GET"])
 @auth_required(admin_only=False)
 def api_get_data(user, accounts):
-    tier = request.args.get("tier")
-    if user["role"] != "admin":
-        tier = "vip" if user["role"] == "vip" else "simple"
-    elif tier not in ("vip", "simple"):
-        tier = "vip"
-
-    if len(load_tier_db("vip").get("rows", [])) < 500:
-        sync_github_to_vip(force=True)
-    elif tier == "vip":
-        sync_github_to_vip(force=False)
-    if len(load_tier_db("simple").get("rows", [])) == 0:
-        for s_name in ("sade_baza.xlsx", "sade_baza.csv"):
-            _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
-            if s_added > 0:
-                break
-
+    tier = _resolve_tier(user, request.args.get("tier"))
+    ensure_tier_loaded(tier)
     db = load_tier_db(tier)
     vip_cnt = len(load_tier_db("vip").get("rows", []))
     sim_cnt = len(load_tier_db("simple").get("rows", []))
@@ -356,6 +504,320 @@ def api_get_data(user, accounts):
         "mapping": db.get("mapping"),
         "counts": {"vip": vip_cnt, "simple": sim_cnt},
     })
+
+
+@app.route("/api/analyze", methods=["POST"])
+@auth_required(admin_only=False)
+def api_analyze(user, accounts):
+    data = request.get_json(silent=True) or {}
+    tier = _resolve_tier(user, data.get("tier"))
+    ensure_tier_loaded(tier)
+    db = load_tier_db(tier)
+    rows = db.get("rows", [])
+    cols = db.get("columns", [])
+    mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else {})
+
+    q1 = _norm_odd(data.get("odd1"))
+    q2 = _norm_odd(data.get("odd2"))
+    q3 = _norm_odd(data.get("odd3"))
+    tol = float(data.get("tolerance", 0) or 0)
+    date_days = int(data.get("dateDays", 0) or 0)
+    club_query = str(data.get("clubQuery", "") or "").strip().lower()
+    limit = min(int(data.get("limit", 100) or 100), 500)
+
+    if q1 is None and q2 is None and q3 is None:
+        return jsonify({"error": "Ən azı bir əmsal yazın."}), 400
+
+    pool = _filter_rows_by_days(rows, mapping.get("date"), date_days)
+    c1, c2, c3 = mapping.get("odd1"), mapping.get("odd2"), mapping.get("odd3")
+
+    matched = []
+    for r in pool:
+        if q1 is not None and c1:
+            v = _norm_odd(r.get(c1))
+            if v is None or abs(v - q1) > tol + 1e-6:
+                continue
+        if q2 is not None and c2:
+            v = _norm_odd(r.get(c2))
+            if v is None or abs(v - q2) > tol + 1e-6:
+                continue
+        if q3 is not None and c3:
+            v = _norm_odd(r.get(c3))
+            if v is None or abs(v - q3) > tol + 1e-6:
+                continue
+        matched.append(r)
+
+    fthg, ftag = mapping.get("fthg"), mapping.get("ftag")
+    hthg, htag = mapping.get("hthg"), mapping.get("htag")
+    ft_counts = {}
+    ht_counts = {}
+    ht_ft_keys = ["1/1", "1/X", "1/2", "X/1", "X/X", "X/2", "2/1", "2/X", "2/2"]
+    ht_ft_counts = {k: 0 for k in ht_ft_keys}
+    ht_ft_parsed = 0
+    w1 = draw = w2 = over25 = btts = parsed = 0
+
+    def oc(h, a):
+        return "1" if h > a else ("X" if h == a else "2")
+
+    for r in matched:
+        sc = _get_goals(r, fthg, ftag)
+        ft_str = f"{sc[0]}-{sc[1]}" if sc else "-"
+        ft_counts[ft_str] = ft_counts.get(ft_str, 0) + 1
+
+        ht_sc = _get_goals(r, hthg, htag)
+        if ht_sc:
+            ht_str = f"{ht_sc[0]}-{ht_sc[1]}"
+            ht_counts[ht_str] = ht_counts.get(ht_str, 0) + 1
+
+        if sc:
+            parsed += 1
+            h, a = sc
+            if h > a:
+                w1 += 1
+            elif h == a:
+                draw += 1
+            else:
+                w2 += 1
+            if h + a > 2:
+                over25 += 1
+            if h > 0 and a > 0:
+                btts += 1
+            if ht_sc:
+                k = f"{oc(ht_sc[0], ht_sc[1])}/{oc(h, a)}"
+                if k in ht_ft_counts:
+                    ht_ft_counts[k] += 1
+                    ht_ft_parsed += 1
+
+    sorted_ft = sorted(ft_counts.items(), key=lambda x: x[1], reverse=True)[:25]
+    sorted_ht = sorted(ht_counts.items(), key=lambda x: x[1], reverse=True)[:12]
+
+    h_col, a_col, d_col = mapping.get("home"), mapping.get("away"), mapping.get("date")
+    display_pool = matched
+    if club_query:
+        display_pool = [
+            r for r in matched
+            if club_query in f"{r.get(h_col, '') if h_col else ''} {r.get(a_col, '') if a_col else ''}".lower()
+        ]
+
+    sample_matches = []
+    for r in display_pool[:limit]:
+        sc = _get_goals(r, fthg, ftag)
+        ht_sc = _get_goals(r, hthg, htag)
+        sample_matches.append({
+            "date": str(r.get(d_col, "") or "") if d_col else "",
+            "home": str(r.get(h_col, "") or "") if h_col else "",
+            "away": str(r.get(a_col, "") or "") if a_col else "",
+            "ht": f"{ht_sc[0]}-{ht_sc[1]}" if ht_sc else "-",
+            "ft": f"{sc[0]}-{sc[1]}" if sc else "-",
+            "o1": r.get(c1, "") if c1 else "",
+            "o2": r.get(c2, "") if c2 else "",
+            "o3": r.get(c3, "") if c3 else "",
+        })
+
+    return jsonify({
+        "total": len(matched),
+        "parsed": parsed,
+        "w1": w1,
+        "draw": draw,
+        "w2": w2,
+        "over25": over25,
+        "btts": btts,
+        "sortedFt": sorted_ft,
+        "sortedHt": sorted_ht,
+        "htFtCounts": ht_ft_counts,
+        "htFtParsed": ht_ft_parsed,
+        "matches": sample_matches,
+        "filteredClubTotal": len(display_pool),
+    })
+
+
+@app.route("/api/surprise", methods=["POST"])
+@auth_required(admin_only=False)
+def api_surprise(user, accounts):
+    data = request.get_json(silent=True) or {}
+    tier = _resolve_tier(user, data.get("tier"))
+    ensure_tier_loaded(tier)
+    db = load_tier_db(tier)
+    rows = db.get("rows", [])
+    cols = db.get("columns", [])
+    mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else {})
+
+    side = data.get("side", "1")
+    metric = data.get("metric", "comeback")
+    date_days = int(data.get("dateDays", 0) or 0)
+
+    odd_col = mapping.get("odd1") if side == "1" else (mapping.get("odd2") if side == "X" else mapping.get("odd3"))
+    fthg, ftag = mapping.get("fthg"), mapping.get("ftag")
+    hthg, htag = mapping.get("hthg"), mapping.get("htag")
+    if not rows or not odd_col:
+        return jsonify({"items": []})
+
+    pool = _filter_rows_by_days(rows, mapping.get("date"), date_days)
+    groups = {}
+
+    for r in pool:
+        o = _norm_odd(r.get(odd_col))
+        sc = _get_goals(r, fthg, ftag)
+        if o is None or not sc:
+            continue
+        key = f"{o:.2f}"
+        if key not in groups:
+            groups[key] = [0, 0]  # [total, hits]
+        groups[key][0] += 1
+        h, a = sc
+        ht_sc = _get_goals(r, hthg, htag)
+
+        hit = False
+        if metric == "over25":
+            hit = (h + a > 2)
+        elif metric == "btts":
+            hit = (h > 0 and a > 0)
+        elif metric == "ht_gg":
+            hit = bool(ht_sc and ht_sc[0] > 0 and ht_sc[1] > 0)
+        elif metric == "h2_gg":
+            hit = bool(ht_sc and (h - ht_sc[0]) > 0 and (a - ht_sc[1]) > 0)
+        elif metric == "both_gg":
+            hit = bool(ht_sc and ht_sc[0] > 0 and ht_sc[1] > 0 and (h - ht_sc[0]) > 0 and (a - ht_sc[1]) > 0)
+        elif metric == "comeback" and ht_sc:
+            ht_res = "1" if ht_sc[0] > ht_sc[1] else ("2" if ht_sc[0] < ht_sc[1] else "X")
+            ft_res = "1" if h > a else ("2" if h < a else "X")
+            hit = (ht_res == "1" and ft_res == "2") or (ht_res == "2" and ft_res == "1")
+        if hit:
+            groups[key][1] += 1
+
+    ranked = [
+        {"odd": k, "total": v[0], "hits": v[1], "pct": (v[1] / v[0]) * 100.0}
+        for k, v in groups.items()
+        if v[0] >= 5 and v[1] > 0
+    ]
+    ranked.sort(key=lambda x: (x["pct"], x["hits"]), reverse=True)
+    return jsonify({"items": ranked[:15]})
+
+
+@app.route("/api/scan-bulletin", methods=["POST"])
+@auth_required(admin_only=False)
+def api_scan_bulletin(user, accounts):
+    data = request.get_json(silent=True) or {}
+    tier = _resolve_tier(user, data.get("tier"))
+    ensure_tier_loaded(tier)
+    db = load_tier_db(tier)
+    rows = db.get("rows", [])
+    cols = db.get("columns", [])
+    mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else {})
+
+    tol = float(data.get("tolerance", 0.03) or 0.03)
+    date_days = int(data.get("dateDays", 0) or 0)
+    min_samples = int(data.get("minSamples", 5) or 5)
+    min_pct = float(data.get("minPct", 75.0) or 75.0)
+
+    b_payload = _fetch_upcoming_payload(force=False)
+    b_matches = b_payload.get("matches", [])
+    if not b_matches or not rows:
+        return jsonify({"signals": [], "scanned": len(b_matches)})
+
+    pool = _filter_rows_by_days(rows, mapping.get("date"), date_days)
+    c1, c2, c3 = mapping.get("odd1"), mapping.get("odd2"), mapping.get("odd3")
+    fthg, ftag = mapping.get("fthg"), mapping.get("ftag")
+
+    # Pre-extract numeric tuples for ultra-fast scanning
+    indexed = []
+    for r in pool:
+        o1 = _norm_odd(r.get(c1)) if c1 else None
+        o2 = _norm_odd(r.get(c2)) if c2 else None
+        o3 = _norm_odd(r.get(c3)) if c3 else None
+        sc = _get_goals(r, fthg, ftag)
+        if o1 is None or o2 is None or o3 is None or sc is None:
+            continue
+        indexed.append((o1, o2, o3, sc[0], sc[1]))
+
+    signals = []
+    for m in b_matches:
+        q1 = _norm_odd(m.get("open1"))
+        q2 = _norm_odd(m.get("openX"))
+        q3 = _norm_odd(m.get("open2"))
+        if q1 is None or q2 is None or q3 is None:
+            continue
+
+        tot = w1 = draw = w2 = over25 = under25 = btts_y = btts_n = 0
+        for o1, o2, o3, h, a in indexed:
+            if abs(o1 - q1) <= tol + 1e-6 and abs(o2 - q2) <= tol + 1e-6 and abs(o3 - q3) <= tol + 1e-6:
+                tot += 1
+                if h > a:
+                    w1 += 1
+                elif h == a:
+                    draw += 1
+                else:
+                    w2 += 1
+                if h + a > 2:
+                    over25 += 1
+                else:
+                    under25 += 1
+                if h > 0 and a > 0:
+                    btts_y += 1
+                else:
+                    btts_n += 1
+
+        if tot < min_samples:
+            continue
+
+        candidates = [
+            ("Ev Qalib (1)", w1),
+            ("Səfər Qalib (2)", w2),
+            ("Üst 2.5", over25),
+            ("Alt 2.5", under25),
+            ("KG Var (Qol/Qol)", btts_y),
+            ("KG Yox", btts_n),
+            ("1X (Ev/Heç-heçə)", w1 + draw),
+            ("X2 (Heç-heçə/Səfər)", draw + w2),
+        ]
+        best_label, best_hits = max(candidates, key=lambda x: x[1])
+        pct = (best_hits / tot) * 100.0
+        if pct >= min_pct:
+            signals.append({
+                "home": m.get("home", ""),
+                "away": m.get("away", ""),
+                "league": m.get("league", ""),
+                "day": m.get("day", "today"),
+                "dayLabel": m.get("dayLabel", ""),
+                "time": m.get("time", ""),
+                "open1": q1,
+                "openX": q2,
+                "open2": q3,
+                "signal": best_label,
+                "hits": best_hits,
+                "total": tot,
+                "pct": round(pct, 1),
+            })
+
+    signals.sort(key=lambda x: (x["pct"], x["total"]), reverse=True)
+    return jsonify({"signals": signals[:25], "scanned": len(b_matches)})
+
+
+@app.route("/api/export-xlsx", methods=["GET"])
+@auth_required(admin_only=True)
+def api_export_xlsx(user, accounts):
+    tier = _resolve_tier(user, request.args.get("tier"))
+    ensure_tier_loaded(tier)
+    db = load_tier_db(tier)
+    rows = db.get("rows", [])
+    cols = db.get("columns", [])
+    if not rows:
+        return jsonify({"error": "Baza boşdur"}), 400
+
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet("Oyunlar")
+    headers = cols or list(rows[0].keys())
+    ws.append(headers)
+    for r in rows:
+        ws.append([r.get(h, "") for h in headers])
+    bio = io.BytesIO()
+    wb.save(bio)
+    bio.seek(0)
+    return Response(
+        bio.getvalue(),
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f"attachment; filename=tipsking_{tier}.xlsx"},
+    )
 
 
 @app.route("/api/upload-db", methods=["POST"])
@@ -390,7 +852,6 @@ def api_upload_db(user, accounts):
     return jsonify({"count": len(combined), "added": len(combined), "tier": tier})
 
 
-
 GITHUB_UPCOMING_URL = os.environ.get(
     "GITHUB_UPCOMING_URL",
     "https://raw.githubusercontent.com/mamedovazer987-hue/tipsking-pro/main/data/bugun_oyunlar.json",
@@ -398,13 +859,10 @@ GITHUB_UPCOMING_URL = os.environ.get(
 _UPCOMING_CACHE = {"ts": 0, "payload": None}
 
 
-@app.route("/api/upcoming", methods=["GET"])
-@auth_required(admin_only=False)
-def api_upcoming(user, accounts):
+def _fetch_upcoming_payload(force=False):
     now = time.time()
-    force = request.args.get("refresh") == "1"
     if not force and _UPCOMING_CACHE["payload"] and (now - _UPCOMING_CACHE["ts"]) < 300:
-        return jsonify(_UPCOMING_CACHE["payload"])
+        return _UPCOMING_CACHE["payload"]
 
     payload = None
     try:
@@ -425,7 +883,14 @@ def api_upcoming(user, accounts):
 
     _UPCOMING_CACHE["ts"] = now
     _UPCOMING_CACHE["payload"] = payload
-    return jsonify(payload)
+    return payload
+
+
+@app.route("/api/upcoming", methods=["GET"])
+@auth_required(admin_only=False)
+def api_upcoming(user, accounts):
+    force = request.args.get("refresh") == "1"
+    return jsonify(_fetch_upcoming_payload(force=force))
 
 
 @app.route("/api/sync-github", methods=["POST"])
@@ -461,7 +926,7 @@ def api_reset_db(user, accounts):
 @app.route("/api/accounts", methods=["GET"])
 @auth_required(admin_only=True)
 def api_list_accounts(user, accounts):
-    return jsonify({"accounts": accounts})
+    return jsonify({"accounts": accounts, "today": baku_today_str()})
 
 
 @app.route("/api/accounts", methods=["POST"])
@@ -472,11 +937,19 @@ def api_create_account(user, accounts):
     p = str(data.get("password", "")).strip()
     role = data.get("role", "simple")
     perms = data.get("perms", [])
+    expires_at = str(data.get("expiresAt", "") or "").strip()
     if not u or not p or role not in ("simple", "vip"):
         return jsonify({"error": "Məlumatlar natamamdır"}), 400
     if any(a["username"] == u for a in accounts):
         return jsonify({"error": "Bu istifadəçi adı artıq var"}), 400
-    accounts.append({"username": u, "password": p, "role": role, "perms": perms, "boundIp": ""})
+    accounts.append({
+        "username": u,
+        "password": p,
+        "role": role,
+        "perms": perms,
+        "boundIp": "",
+        "expiresAt": expires_at,
+    })
     save_accounts(accounts)
     return jsonify({"ok": True})
 
@@ -489,6 +962,18 @@ def api_update_perms(user, accounts, username):
     if not acc:
         return jsonify({"error": "Tapılmadı"}), 404
     acc["perms"] = data.get("perms", [])
+    save_accounts(accounts)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/accounts/<username>/expiry", methods=["POST"])
+@auth_required(admin_only=True)
+def api_update_expiry(user, accounts, username):
+    data = request.get_json(silent=True) or {}
+    acc = next((a for a in accounts if a["username"] == username), None)
+    if not acc:
+        return jsonify({"error": "Tapılmadı"}), 404
+    acc["expiresAt"] = str(data.get("expiresAt", "") or "").strip()
     save_accounts(accounts)
     return jsonify({"ok": True})
 
@@ -510,6 +995,52 @@ def api_delete_account(user, accounts, username):
     new_list = [a for a in accounts if not (a["username"] == username and a["role"] != "admin")]
     save_accounts(new_list)
     return jsonify({"ok": True})
+
+
+@app.route("/api/accounts/export", methods=["GET"])
+@auth_required(admin_only=True)
+def api_export_accounts(user, accounts):
+    payload = json.dumps(accounts, ensure_ascii=False, indent=2)
+    return Response(
+        payload,
+        mimetype="application/json",
+        headers={"Content-Disposition": "attachment; filename=tipsking_accounts_backup.json"},
+    )
+
+
+@app.route("/api/accounts/import", methods=["POST"])
+@auth_required(admin_only=True)
+def api_import_accounts(user, accounts):
+    incoming = None
+    if "file" in request.files:
+        raw = request.files["file"].read()
+        incoming = json.loads(raw.decode("utf-8"))
+    else:
+        data = request.get_json(silent=True) or {}
+        incoming = data.get("accounts")
+    if not isinstance(incoming, list):
+        return jsonify({"error": "Yanlış JSON formatı"}), 400
+
+    by_user = {a["username"]: a for a in accounts if a.get("role") == "admin"}
+    restored = 0
+    for item in incoming:
+        if not isinstance(item, dict) or not item.get("username") or not item.get("password"):
+            continue
+        if item.get("role") == "admin" and item["username"] in by_user:
+            continue
+        by_user[item["username"]] = {
+            "username": str(item["username"]).strip(),
+            "password": str(item["password"]),
+            "role": item.get("role", "simple") if item.get("role") in ("simple", "vip", "admin") else "simple",
+            "perms": item.get("perms", []),
+            "boundIp": item.get("boundIp", ""),
+            "expiresAt": item.get("expiresAt", ""),
+        }
+        restored += 1
+
+    final_list = list(by_user.values())
+    save_accounts(final_list)
+    return jsonify({"ok": True, "count": len(final_list), "restored": restored})
 
 
 if __name__ == "__main__":
