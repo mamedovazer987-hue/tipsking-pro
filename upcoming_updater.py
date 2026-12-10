@@ -46,25 +46,21 @@ def extract_b365_opening_from_odds_json(data):
         return None
     soup = BeautifulSoup(html, "html.parser")
     for tr in soup.select("tr"):
-        bookie_el = tr.select_one(".in-bookmaker-logo-link") or tr.select_one("a")
-        if not bookie_el:
-            continue
-        classes = " ".join(bookie_el.get("class") or []).lower()
-        title_attr = (bookie_el.get("title") or "").lower()
-        text_val = bookie_el.get_text(" ", strip=True).lower()
-        row_text = tr.get_text(" ", strip=True).lower()
+        tr_raw = str(tr).lower()
         is_b365 = (
-            "bet365" in text_val
-            or "bet365" in title_attr
-            or "bet365" in row_text
-            or "l16" in classes.split()
+            "bet365" in tr_raw
+            or "l16" in tr_raw
+            or 'data-bid="16"' in tr_raw
         )
         if not is_b365:
             continue
 
         opening = []
         current = []
-        for td in tr.select("td.table-main__detail-odds, td[data-opening-odd], td[data-odd]")[:3]:
+        cells = tr.select("td[data-opening-odd], td[data-odd], td.table-main__detail-odds")
+        if not cells:
+            cells = tr.select("[data-opening-odd], [data-odd]")
+        for td in cells[:3]:
             raw_open = td.get("data-opening-odd") or td.get("data-odd") or td.get_text(" ", strip=True)
             raw_cur = td.get("data-odd") or td.get_text(" ", strip=True)
             try:
@@ -243,6 +239,8 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
     date_str = target_dt.strftime("%d.%m.%Y")
     api_blocked = False
     consec_429 = 0
+    b365_count = 0
+    logged_sample = False
 
     for kickoff, league, home, away, match_id, page_odds in candidates:
         if len(day_matches) >= MAX_PER_DAY:
@@ -250,6 +248,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
 
         opening = None
         current = None
+        is_b365 = False
 
         if not api_blocked:
             try:
@@ -260,6 +259,13 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
                     res = extract_b365_opening_from_odds_json(data)
                     if res:
                         opening, current = res
+                        is_b365 = True
+                        b365_count += 1
+                    if not logged_sample:
+                        logged_sample = True
+                        print(f"Sample /match-odds/ ({home}-{away}): status=200, b365={is_b365}, open={opening}, cur={current}")
+                        if not is_b365:
+                            print("Sample odds HTML snippet:", str(data.get("odds", ""))[:300])
                 elif r.get("status") == 429:
                     consec_429 += 1
                     if consec_429 >= 3:
@@ -267,8 +273,14 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
                         api_blocked = True
                     else:
                         time.sleep(1.5)
-            except Exception:
-                pass
+                else:
+                    if not logged_sample:
+                        logged_sample = True
+                        print(f"Sample /match-odds/ ({home}-{away}): status={r.get('status')}")
+            except Exception as exc:
+                if not logged_sample:
+                    logged_sample = True
+                    print(f"Sample /match-odds/ error: {exc}")
             time.sleep(0.35)
 
         if not opening and page_odds:
@@ -293,7 +305,10 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
             "cur1": current[0],
             "curX": current[1],
             "cur2": current[2],
+            "b365": is_b365,
         })
+
+    print(f"Bet365 opening odds extracted for {b365_count}/{len(day_matches)} matches ({day_label}).")
 
     print(f"Collected {len(day_matches)} matches for {day_label}.")
     return day_matches
@@ -335,15 +350,16 @@ def scrape_upcoming():
                 old_data = json.load(pf)
             for om in old_data.get("matches", []):
                 k = (om.get("date", ""), str(om.get("home", "")).lower(), str(om.get("away", "")).lower())
-                if om.get("open1") and om.get("openX") and om.get("open2"):
+                if om.get("b365") and om.get("open1") and om.get("openX") and om.get("open2"):
                     prev_open[k] = (om["open1"], om["openX"], om["open2"])
         except Exception:
             pass
 
     for m in matches:
         k = (m.get("date", ""), str(m.get("home", "")).lower(), str(m.get("away", "")).lower())
-        if k in prev_open:
+        if not m.get("b365") and k in prev_open:
             m["open1"], m["openX"], m["open2"] = prev_open[k]
+            m["b365"] = True
 
     os.makedirs(os.path.dirname(OUTPUT_JSON) or ".", exist_ok=True)
     payload = {
