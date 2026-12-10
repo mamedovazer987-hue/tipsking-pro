@@ -166,6 +166,7 @@
           <button type="button" data-bday="all" class="bday-btn rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition">Hamısı</button>
           <button type="button" data-bday="today" class="bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition">Bu gün</button>
           <button type="button" data-bday="tomorrow" class="bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition">Sabah</button>
+          <button type="button" data-bday="dropping" class="bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-rose-300 transition">🔥 Düşən (0)</button>
         </div>
         <input id="bulletinFilter" type="text" placeholder="Komanda və ya liqa axtar..." class="mb-2 w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none" />
         <div id="bulletinList" class="max-h-72 space-y-1.5 overflow-y-auto pr-1"></div>
@@ -177,6 +178,26 @@
           <div id="bulletinSignalsList" class="max-h-60 space-y-1.5 overflow-y-auto pr-1"></div>
         </div>
       </div>
+      <div class="mt-2.5 flex items-center justify-between border-t border-slate-800/80 pt-2">
+        <span id="winRateBadge" class="text-[11px] font-semibold text-slate-400">📊 Son tur dəqiqliyi yoxlanılır...</span>
+        <button id="toggleWinRateBtn" type="button" class="text-[11px] font-bold text-emerald-400">Detallar</button>
+      </div>
+      <div id="winRateBox" class="mt-2 hidden max-h-48 space-y-1 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/70 p-2.5"></div>
+    </section>
+
+    <!-- Kupon Səbəti (WhatsApp / Telegram Paylaşım) -->
+    <section id="couponCartCard" class="glass-card mb-4 hidden rounded-2xl border border-emerald-500/30 p-3.5">
+      <div class="mb-2 flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-xs font-extrabold uppercase tracking-wider text-emerald-400">🎟️ Kupon Səbəti (<span id="couponCount">0</span>)</h3>
+          <p id="couponTotalOdd" class="text-[11px] text-slate-400">Ümumi əmsal: -</p>
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button id="copyCouponBtn" type="button" class="rounded-lg bg-emerald-500 px-2.5 py-1.5 text-[11px] font-extrabold text-slate-950 active:scale-95 transition">📋 Kopyala</button>
+          <button id="clearCouponBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-[11px] font-semibold text-slate-300">Təmizlə</button>
+        </div>
+      </div>
+      <div id="couponCartList" class="space-y-1.5"></div>
     </section>
 
     <!-- Selected Match Banner -->
@@ -186,7 +207,10 @@
           <p class="text-[10px] font-bold uppercase tracking-wider text-amber-400">Seçilmiş Oyun (Açılış Əmsalı)</p>
           <p id="selectedMatchTitle" class="truncate font-bold text-white"></p>
         </div>
-        <span id="selectedMatchOdds" class="shrink-0 rounded-lg bg-slate-900/80 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300"></span>
+        <div class="flex shrink-0 items-center gap-1.5">
+          <span id="selectedMatchOdds" class="rounded-lg bg-slate-900/80 px-2.5 py-1 font-mono text-[11px] font-bold text-emerald-300"></span>
+          <button id="addSelectedToCouponBtn" type="button" class="rounded-lg bg-emerald-500/20 border border-emerald-500/40 px-2 py-1 text-[10px] font-bold text-emerald-300">+ Kupon</button>
+        </div>
       </div>
     </div>
 
@@ -714,6 +738,7 @@
 
       state.filtered = [];
       renderSurpriseList();
+      loadWinRate();
       if (state.rowCount && (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim())) {
         runAnalysis();
       } else if (state.rowCount) {
@@ -1298,19 +1323,169 @@
 
     let bulletinMatches = [];
     let bulletinDayFilter = 'all';
+    let couponCart = [];
+    let currentSelectedMatch = null;
+
+    function getMatchDropInfo(m) {
+      const pairs = [
+        ['1', Number(m.open1), Number(m.cur1)],
+        ['X', Number(m.openX), Number(m.curX)],
+        ['2', Number(m.open2), Number(m.cur2)]
+      ];
+      let best = null;
+      for (const [side, op, cur] of pairs) {
+        if (op > 0 && cur > 0 && cur < op) {
+          const dropPct = ((op - cur) / op) * 100;
+          if (dropPct >= 4.0 && (!best || dropPct > best.dropPct)) {
+            best = { side, open: op, cur, dropPct };
+          }
+        }
+      }
+      return best;
+    }
+
+    function addToCoupon(item) {
+      const key = `${item.home}|${item.away}|${item.pick || ''}`;
+      if (couponCart.some((c) => `${c.home}|${c.away}|${c.pick || ''}` === key)) {
+        showToast('Bu oyun artıq kupondadır');
+        return;
+      }
+      couponCart.push(item);
+      renderCouponCart();
+      showToast('Kupona əlavə edildi!');
+    }
+
+    function renderCouponCart() {
+      const card = el('couponCartCard');
+      if (!couponCart.length) {
+        card.classList.add('hidden');
+        return;
+      }
+      card.classList.remove('hidden');
+      el('couponCount').textContent = String(couponCart.length);
+
+      let totalOdd = 1;
+      let hasOdds = false;
+      couponCart.forEach((c) => {
+        const o = parseFloat(c.odd);
+        if (!Number.isNaN(o) && o > 1) {
+          totalOdd *= o;
+          hasOdds = true;
+        }
+      });
+      el('couponTotalOdd').textContent = hasOdds ? `Təxmini əmsal: ${totalOdd.toFixed(2)}` : `${couponCart.length} oyun seçilib`;
+
+      el('couponCartList').innerHTML = couponCart.map((c, idx) => `
+        <div class="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2">
+          <div class="min-w-0 flex-1">
+            <p class="truncate text-xs font-bold text-white">${c.home} - ${c.away}</p>
+            <p class="text-[10px] text-emerald-300 font-semibold">${c.pick || 'Analiz'} ${c.pct ? `(${c.pct}%)` : ''} · 1: ${c.open1} | X: ${c.openX} | 2: ${c.open2}</p>
+          </div>
+          <button type="button" data-rm-cpn="${idx}" class="rm-cpn shrink-0 rounded-lg bg-slate-800 px-2 py-1 text-xs font-bold text-rose-400">×</button>
+        </div>
+      `).join('');
+
+      el('couponCartList').querySelectorAll('.rm-cpn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          couponCart.splice(Number(btn.dataset.rmCpn), 1);
+          renderCouponCart();
+        });
+      });
+    }
+
+    async function copyTextSafe(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast('WhatsApp / Telegram üçün kopyalandı!');
+      } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showToast('Kupon kopyalandı!');
+      }
+    }
+
+    function formatCouponText(title, items) {
+      const lines = [`🏆 *TIPSKING PRO — ${title}*`, ''];
+      items.forEach((c, i) => {
+        const pctTxt = c.pct ? ` (${c.pct}%)` : '';
+        const tm = c.time ? ` [${c.time}]` : '';
+        lines.push(`${i + 1}) *${c.home} - ${c.away}*${tm}`);
+        lines.push(`   🎯 Proqnoz: ${c.pick || c.signal || 'Analiz'}${pctTxt}`);
+        lines.push(`   📊 Bet365: ${Number(c.open1).toFixed(2)} | ${Number(c.openX).toFixed(2)} | ${Number(c.open2).toFixed(2)}`);
+      });
+      return lines.join('\n');
+    }
+
+    el('copyCouponBtn').addEventListener('click', () => {
+      if (!couponCart.length) return;
+      copyTextSafe(formatCouponText('KUPONUM', couponCart));
+    });
+    el('clearCouponBtn').addEventListener('click', () => {
+      couponCart = [];
+      renderCouponCart();
+    });
+
+    el('addSelectedToCouponBtn').addEventListener('click', () => {
+      if (!currentSelectedMatch) return;
+      addToCoupon({
+        home: currentSelectedMatch.home,
+        away: currentSelectedMatch.away,
+        time: currentSelectedMatch.time || '',
+        open1: Number(currentSelectedMatch.open1).toFixed(2),
+        openX: Number(currentSelectedMatch.openX).toFixed(2),
+        open2: Number(currentSelectedMatch.open2).toFixed(2),
+        pick: el('aiInsightText').textContent.slice(0, 45)
+      });
+    });
+
+    async function loadWinRate() {
+      try {
+        const res = await apiFetch(`/api/winrate?tier=${state.activeTier}`);
+        const tot = res.totalSignals || 0;
+        const won = res.wonSignals || 0;
+        const wr = res.winRatePct || 0;
+        if (!tot) {
+          el('winRateBadge').textContent = '📊 Son tur dəqiqliyi: kifayət qədər data yoxdur';
+          el('winRateBox').innerHTML = '';
+          return;
+        }
+        el('winRateBadge').innerHTML = `📊 Son tur (${res.latestDate || ''}): <strong class="text-emerald-400">${won}/${tot} tutdu (${wr}%)</strong>`;
+        const items = res.items || [];
+        el('winRateBox').innerHTML = items.map((it) => `
+          <div class="flex items-center justify-between gap-2 text-[11px] border-b border-slate-800/70 pb-1 last:border-0">
+            <span class="truncate text-slate-200">${it.won ? '✅' : '❌'} ${it.home} - ${it.away} (${it.score})</span>
+            <span class="shrink-0 font-bold ${it.won ? 'text-emerald-400' : 'text-rose-400'}">${it.signal} (${it.pct}%)</span>
+          </div>
+        `).join('');
+      } catch (e) {
+        el('winRateBadge').textContent = '📊 Son tur dəqiqliyi yüklənmədi';
+      }
+    }
+
+    el('toggleWinRateBtn').addEventListener('click', () => {
+      el('winRateBox').classList.toggle('hidden');
+    });
 
     function updateBulletinDayButtons() {
       const todayCount = bulletinMatches.filter((m) => m.day === 'today').length;
       const tomorrowCount = bulletinMatches.filter((m) => m.day === 'tomorrow').length;
+      const dropCount = bulletinMatches.filter((m) => getMatchDropInfo(m) !== null).length;
       document.querySelectorAll('.bday-btn').forEach((btn) => {
         const key = btn.dataset.bday;
         const active = key === bulletinDayFilter;
         if (key === 'all') btn.textContent = `Hamısı (${bulletinMatches.length})`;
         if (key === 'today') btn.textContent = `Bu gün (${todayCount})`;
         if (key === 'tomorrow') btn.textContent = `Sabah (${tomorrowCount})`;
+        if (key === 'dropping') btn.textContent = `🔥 Düşən (${dropCount})`;
         btn.className = active
           ? 'bday-btn rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300 transition'
-          : 'bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition';
+          : (key === 'dropping'
+              ? 'bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-rose-300 transition'
+              : 'bday-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2.5 py-1 text-[11px] font-semibold text-slate-300 transition');
       });
     }
 
@@ -1318,39 +1493,51 @@
       updateBulletinDayButtons();
       const q = (el('bulletinFilter').value || '').trim().toLowerCase();
       const list = el('bulletinList');
-      const byDay = bulletinDayFilter === 'all'
-        ? bulletinMatches
-        : bulletinMatches.filter((m) => (m.day || 'today') === bulletinDayFilter);
+      let byDay = bulletinMatches;
+      if (bulletinDayFilter === 'dropping') {
+        byDay = bulletinMatches.filter((m) => getMatchDropInfo(m) !== null);
+      } else if (bulletinDayFilter !== 'all') {
+        byDay = bulletinMatches.filter((m) => (m.day || 'today') === bulletinDayFilter);
+      }
       const filtered = q
         ? byDay.filter((m) => (`${m.home} ${m.away} ${m.league} ${m.dayLabel || ''}`).toLowerCase().includes(q))
         : byDay;
 
       if (!filtered.length) {
-        list.innerHTML = '<p class="py-3 text-center text-xs text-slate-400">Seçilmiş gün üçün bülten oyunu yoxdur.</p>';
+        list.innerHTML = '<p class="py-3 text-center text-xs text-slate-400">Seçilmiş filtr üçün bülten oyunu yoxdur.</p>';
         return;
       }
 
       list.innerHTML = filtered.map((m) => {
+        const bidx = bulletinMatches.indexOf(m);
         const dayBadge = m.day === 'tomorrow'
           ? '<span class="rounded bg-sky-500/20 px-1.5 py-0.5 text-[9px] font-bold text-sky-300">Sabah</span>'
           : '<span class="rounded bg-emerald-500/20 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">Bu gün</span>';
+        const drop = getMatchDropInfo(m);
+        const dropBadge = drop
+          ? `<span class="rounded bg-rose-500/20 px-1.5 py-0.5 text-[9px] font-bold text-rose-300">🔥 ${drop.side}: ${drop.open.toFixed(2)}→${drop.cur.toFixed(2)} (-${drop.dropPct.toFixed(0)}%)</span>`
+          : '';
         return `
-        <button type="button" data-bidx="${bulletinMatches.indexOf(m)}" class="bulletin-item w-full rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 text-left hover:border-amber-400/50 active:scale-[0.99] transition">
-          <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-            <span class="truncate font-semibold text-amber-300/90">${m.league || 'Futbol'}</span>
-            <span class="flex shrink-0 items-center gap-1.5 font-mono">${dayBadge}<span>${m.time || ''}</span></span>
-          </div>
-          <div class="mt-0.5 flex items-center justify-between gap-2">
-            <span class="truncate text-xs font-bold text-white">${m.home} - ${m.away}</span>
-            <span class="shrink-0 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300">${Number(m.open1).toFixed(2)} | ${Number(m.openX).toFixed(2)} | ${Number(m.open2).toFixed(2)}</span>
-          </div>
-        </button>`;
+        <div class="flex items-center gap-1.5 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2 hover:border-amber-400/50 transition">
+          <button type="button" data-bidx="${bidx}" class="bulletin-item min-w-0 flex-1 text-left active:scale-[0.99] transition">
+            <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span class="truncate font-semibold text-amber-300/90">${m.league || 'Futbol'}</span>
+              <span class="flex shrink-0 items-center gap-1 font-mono">${dropBadge}${dayBadge}<span>${m.time || ''}</span></span>
+            </div>
+            <div class="mt-0.5 flex items-center justify-between gap-2">
+              <span class="truncate text-xs font-bold text-white">${m.home} - ${m.away}</span>
+              <span class="shrink-0 rounded-md bg-slate-800 px-2 py-0.5 font-mono text-[11px] font-bold text-emerald-300">${Number(m.open1).toFixed(2)} | ${Number(m.openX).toFixed(2)} | ${Number(m.open2).toFixed(2)}</span>
+            </div>
+          </button>
+          <button type="button" data-add-bidx="${bidx}" class="add-b-cpn shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-1.5 text-[10px] font-bold text-emerald-300 active:scale-95 transition">+Kupon</button>
+        </div>`;
       }).join('');
 
       list.querySelectorAll('.bulletin-item').forEach((btn) => {
         btn.addEventListener('click', () => {
           const m = bulletinMatches[Number(btn.dataset.bidx)];
           if (!m) return;
+          currentSelectedMatch = m;
           el('odd1Input').value = Number(m.open1).toFixed(2);
           el('odd2Input').value = Number(m.openX).toFixed(2);
           el('odd3Input').value = Number(m.open2).toFixed(2);
@@ -1361,6 +1548,18 @@
           runAnalysis();
           const activePanel = document.querySelector('.tab-panel:not(.hidden)') || el('aiInsightCard');
           activePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        });
+      });
+
+      list.querySelectorAll('.add-b-cpn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const m = bulletinMatches[Number(btn.dataset.addBidx)];
+          if (!m) return;
+          addToCoupon({
+            home: m.home, away: m.away, time: m.time || '',
+            open1: Number(m.open1).toFixed(2), openX: Number(m.openX).toFixed(2), open2: Number(m.open2).toFixed(2),
+            pick: 'Bülten Oyunu'
+          });
         });
       });
     }
@@ -1409,26 +1608,66 @@
           })
         });
         const sigs = res.signals || [];
-        if (!sigs.length) {
+        const banko = res.bankoCoupon || [];
+        const surp = res.surpriseCoupon || [];
+
+        if (!sigs.length && !banko.length && !surp.length) {
           list.innerHTML = '<p class="py-2 text-center text-xs text-slate-400">75%+ güclü siqnal tapılmadı (toleransı artırıb yoxlaya bilərsiniz).</p>';
           return;
         }
-        list.innerHTML = sigs.map((s, idx) => `
-          <button type="button" data-sidx="${idx}" class="sig-item w-full rounded-xl border border-amber-500/25 bg-slate-900/90 px-3 py-2 text-left active:scale-[0.99] transition">
-            <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
-              <span class="truncate font-semibold text-amber-300">${s.league || 'Futbol'}</span>
-              <span class="shrink-0 font-mono">${s.day === 'tomorrow' ? 'Sabah' : 'Bu gün'} ${s.time || ''}</span>
-            </div>
-            <div class="mt-0.5 flex items-center justify-between gap-2">
-              <span class="truncate text-xs font-bold text-white">${s.home} - ${s.away}</span>
-              <span class="shrink-0 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">${s.pct}% ${s.signal} (${s.hits}/${s.total})</span>
-            </div>
-          </button>
+
+        let htmlOut = '';
+        if (banko.length) {
+          htmlOut += `
+            <div class="mb-2 rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-2.5">
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="text-[11px] font-extrabold text-emerald-300">🏆 Hazır Banko Kupon (${banko.length} oyun)</span>
+                <button type="button" id="copyBankoBtn" class="rounded bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">📋 Kopyala</button>
+              </div>
+              ${banko.map((b) => `<p class="text-[11px] text-slate-200 truncate">• <strong>${b.home} - ${b.away}</strong> → <span class="text-emerald-300 font-bold">${b.signal} (${b.pct}%)</span></p>`).join('')}
+            </div>`;
+        }
+        if (surp.length) {
+          htmlOut += `
+            <div class="mb-2 rounded-xl border border-purple-500/35 bg-purple-500/10 p-2.5">
+              <div class="mb-1.5 flex items-center justify-between">
+                <span class="text-[11px] font-extrabold text-purple-300">💎 Hazır Sürpriz Kupon (${surp.length} oyun)</span>
+                <button type="button" id="copySurpBtn" class="rounded bg-purple-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">📋 Kopyala</button>
+              </div>
+              ${surp.map((b) => `<p class="text-[11px] text-slate-200 truncate">• <strong>${b.home} - ${b.away}</strong> → <span class="text-purple-300 font-bold">${b.signal} (${b.pct}%)</span></p>`).join('')}
+            </div>`;
+        }
+
+        htmlOut += sigs.map((s, idx) => `
+          <div class="flex items-center gap-1.5 rounded-xl border border-amber-500/25 bg-slate-900/90 px-3 py-2">
+            <button type="button" data-sidx="${idx}" class="sig-item min-w-0 flex-1 text-left active:scale-[0.99] transition">
+              <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                <span class="truncate font-semibold text-amber-300">${s.league || 'Futbol'}</span>
+                <span class="shrink-0 font-mono">${s.day === 'tomorrow' ? 'Sabah' : 'Bu gün'} ${s.time || ''}</span>
+              </div>
+              <div class="mt-0.5 flex items-center justify-between gap-2">
+                <span class="truncate text-xs font-bold text-white">${s.home} - ${s.away}</span>
+                <span class="shrink-0 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">${s.pct}% ${s.signal} (${s.hits}/${s.total})</span>
+              </div>
+            </button>
+            <button type="button" data-add-sidx="${idx}" class="add-s-cpn shrink-0 rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-2 py-1 text-[10px] font-bold text-emerald-300">+Kupon</button>
+          </div>
         `).join('');
+
+        list.innerHTML = htmlOut;
+
+        if (el('copyBankoBtn')) {
+          el('copyBankoBtn').addEventListener('click', () => copyTextSafe(formatCouponText('BANKO KUPON', banko)));
+        }
+        if (el('copySurpBtn')) {
+          el('copySurpBtn').addEventListener('click', () => copyTextSafe(formatCouponText('SÜRPRİZ KUPON', surp)));
+        }
+
         list.querySelectorAll('.sig-item').forEach((btn) => {
           btn.addEventListener('click', () => {
             const s = sigs[Number(btn.dataset.sidx)];
             if (!s) return;
+            currentSelectedMatch = s;
             el('odd1Input').value = Number(s.open1).toFixed(2);
             el('odd2Input').value = Number(s.openX).toFixed(2);
             el('odd3Input').value = Number(s.open2).toFixed(2);
@@ -1438,6 +1677,18 @@
             runAnalysis();
             const activePanel = document.querySelector('.tab-panel:not(.hidden)') || el('aiInsightCard');
             activePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        });
+
+        list.querySelectorAll('.add-s-cpn').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const s = sigs[Number(btn.dataset.addSidx)];
+            if (!s) return;
+            addToCoupon({
+              home: s.home, away: s.away, time: s.time || '',
+              open1: Number(s.open1).toFixed(2), openX: Number(s.openX).toFixed(2), open2: Number(s.open2).toFixed(2),
+              pick: s.signal, pct: s.pct
+            });
           });
         });
       } catch (err) {
@@ -1452,9 +1703,19 @@
     });
 
     el('searchBtn').addEventListener('click', runAnalysis);
-    el('odd1Input').addEventListener('keydown', (e) => { if (e.key === 'Enter') runAnalysis(); });
-    el('clearOddsBtn').addEventListener('click', () => { el('odd1Input').value = ''; el('odd2Input').value = ''; el('odd3Input').value = ''; });
-    el('clubFilterInput').addEventListener('input', renderMatchesList);
+    el('clearOddsBtn').addEventListener('click', () => {
+      el('odd1Input').value = '';
+      el('odd2Input').value = '';
+      el('odd3Input').value = '';
+      el('selectedMatchBanner').classList.add('hidden');
+      currentSelectedMatch = null;
+    });
+
+    ['odd1Input', 'odd2Input', 'odd3Input'].forEach((id) => {
+      el(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') runAnalysis(); });
+    });
+
+    el('clubFilterInput').addEventListener('input', () => { state.displayLimit = 50; renderMatchesList(); });
     el('loadMoreBtn').addEventListener('click', () => { state.displayLimit += 50; renderMatchesList(); });
     el('surpriseMetric').addEventListener('change', renderSurpriseList);
 
