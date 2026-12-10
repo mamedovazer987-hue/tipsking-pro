@@ -42,6 +42,9 @@ def parse_proxy_config(raw):
 _LOGGED_B365_TR = False
 
 
+_LOGGED_B365_TR = False
+
+
 def extract_b365_from_html(html):
     global _LOGGED_B365_TR
     if not html:
@@ -57,15 +60,12 @@ def extract_b365_from_html(html):
         if not is_b365:
             continue
 
-        if not _LOGGED_B365_TR:
-            _LOGGED_B365_TR = True
-            print("Sample B365 ODDS TDs:", [str(c) for c in tr.select("td")[1:5]])
-
-        opening = []
-        current = []
         cells = tr.select("td.table-main__detail-odds, td[data-opening-odd], td[data-odd]")
         if not cells:
             cells = tr.select("[data-opening-odd], [data-odd]")
+        opening = []
+        current = []
+        oids = []
         for td in cells[:3]:
             raw_open = None
             for attr_name in ("data-opening-odd", "data-open-odd", "data-opening", "opening-odd"):
@@ -79,13 +79,6 @@ def extract_b365_from_html(html):
             cur_el = td if td.get("data-odd") else td.select_one("[data-odd]")
             raw_cur = (cur_el.get("data-odd") if cur_el else None) or td.get_text(" ", strip=True)
             if not raw_open:
-                for attr_el in [td] + td.select("[title], [data-original-title]"):
-                    t_attr = attr_el.get("title") or attr_el.get("data-original-title") or ""
-                    m_op = re.search(r"(\d{1,2}\.\d{2})", t_attr)
-                    if m_op:
-                        raw_open = m_op.group(1)
-                        break
-            if not raw_open:
                 raw_open = raw_cur
             try:
                 opening.append(round(float(raw_open), 2))
@@ -95,8 +88,12 @@ def extract_b365_from_html(html):
                 current.append(round(float(raw_cur), 2))
             except (TypeError, ValueError):
                 pass
+            oid = td.get("data-oid") or (cur_el.get("data-oid") if cur_el else None)
+            has_arch = "js-has-aodds" in (td.get("class") or [])
+            oids.append((oid, td.get("data-bid") or "16", has_arch))
+
         if len(opening) == 3:
-            return opening, (current if len(current) == 3 else opening)
+            return opening, (current if len(current) == 3 else opening), oids
     return None
 
 
@@ -112,6 +109,37 @@ def extract_b365_from_payload(text):
         except Exception:
             pass
     return extract_b365_from_html(text)
+
+
+def extract_opening_from_archive_text(text):
+    if not text:
+        return None
+    # Try JSON first
+    if text.lstrip().startswith(("{", "[")):
+        try:
+            obj = json.loads(text)
+            # Look for list of movements or opening odd field
+            if isinstance(obj, dict):
+                for k in ("openingOdd", "opening", "open", "firstOdd"):
+                    if k in obj:
+                        return round(float(obj[k]), 2)
+                for k in ("odds", "history", "movements", "data", "items"):
+                    if isinstance(obj.get(k), list) and obj[k]:
+                        last_or_first = obj[k][-1]
+                        if isinstance(last_or_first, dict):
+                            for ok in ("odd", "value", "o"):
+                                if ok in last_or_first:
+                                    return round(float(last_or_first[ok]), 2)
+        except Exception:
+            pass
+    # HTML / text fallback: find all decimal odds; in BetExplorer archive table, bottom/last odd is opening odd
+    found = re.findall(r"\b(\d{1,2}\.\d{2})\b", BeautifulSoup(text, "html.parser").get_text(" ", strip=True))
+    if found:
+        try:
+            return round(float(found[-1]), 2)
+        except Exception:
+            pass
+    return None
 
 
 def dismiss_popups(page):
@@ -240,29 +268,48 @@ def extract_odds_from_row(link):
 
 def discover_odds_endpoint(page, match_href, match_id):
     captured = []
+    archive_captured = []
 
     def on_response(resp):
         u = resp.url
-        if resp.status == 200 and (match_id in u or "odds" in u.lower()) and not u.endswith((".js", ".css", ".png", ".svg", ".woff2")):
-            try:
-                txt = resp.text()
-                if "bet365" in txt.lower() or "data-odd" in txt.lower() or '"odds"' in txt:
-                    captured.append((u, txt))
-            except Exception:
-                pass
+        if resp.status != 200 or u.endswith((".js", ".css", ".png", ".svg", ".woff2", ".jpg")):
+            return
+        ul = u.lower()
+        if any(x in ul for x in ("google", "analytics", "doubleclick", "facebook", "cookie")):
+            return
+        try:
+            txt = resp.text()
+        except Exception:
+            return
+        if "bet365" in txt.lower() or "data-odd" in txt.lower() or '"odds"' in txt:
+            captured.append((u, txt))
+        elif any(k in ul for k in ("archive", "aodds", "history", "movement", "odd")) and match_id not in u:
+            archive_captured.append((u, txt))
+        elif "xv" in ul and len(txt) < 20000:
+            archive_captured.append((u, txt))
 
     page.on("response", on_response)
     full_url = f"https://www.betexplorer.com{match_href}"
+    hover_oid = None
+    hover_bid = "16"
+    dom_tooltip = ""
     try:
         page.goto(full_url, wait_until="domcontentloaded", timeout=35000)
         page.wait_for_timeout(2500)
         try:
-            cell = page.locator("tr[data-bid='16'] td").nth(1)
-            if cell.is_visible(timeout=1500):
+            cell = page.locator("tr[data-bid='16'] td.js-has-aodds").first
+            if cell.count() > 0:
+                hover_oid = cell.get_attribute("data-oid")
+                hover_bid = cell.get_attribute("data-bid") or "16"
+                cell.scroll_into_view_if_needed()
                 cell.hover()
-                page.wait_for_timeout(1200)
-        except Exception:
-            pass
+                page.wait_for_timeout(1500)
+                if hover_oid:
+                    tip = page.locator(f"#{hover_oid}-{hover_bid}, .archiveOdds__tooltip, [class*='tooltip']").first
+                    if tip.count() > 0:
+                        dom_tooltip = tip.inner_text()
+        except Exception as exc:
+            print("Hover check note:", exc)
     except Exception:
         pass
     page.remove_listener("response", on_response)
@@ -280,10 +327,20 @@ def discover_odds_endpoint(page, match_href, match_id):
     if not first_res:
         first_res = extract_b365_from_html(page.content())
 
-    print(f"Discovered odds endpoint: {template or 'DOM-only'}, sample XHRs={len(captured)}, first_b365={first_res is not None}")
-    if captured:
-        print("Sample captured XHR URLs:", [u for u, _ in captured[:4]])
-    return template, first_res
+    arch_template = None
+    if archive_captured:
+        print("Archive XHRs captured:", [(u, txt[:220]) for u, txt in archive_captured[:3]])
+        for u, _ in archive_captured:
+            if hover_oid and hover_oid in u:
+                arch_template = u.replace(hover_oid, "{OID}")
+                if hover_bid and f"/{hover_bid}/" in arch_template:
+                    arch_template = arch_template.replace(f"/{hover_bid}/", "/{BID}/")
+                break
+    else:
+        print(f"No Archive XHR on hover (hover_oid={hover_oid}, dom_tooltip={dom_tooltip[:180]!r})")
+
+    print(f"Discovered odds endpoint: {template or 'DOM-only'}, archive_tmpl={arch_template}, first_b365={first_res is not None}")
+    return template, arch_template, first_res
 
 
 def fetch_url_via_browser(page, url):
@@ -380,9 +437,12 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
     if candidates and odds_template_box["template"] is None and not odds_template_box["probed"]:
         odds_template_box["probed"] = True
         _, _, _, _, first_id, first_href, _ = candidates[0]
-        tmpl, first_res = discover_odds_endpoint(page, first_href, first_id)
+        # Prefer a match that actually has Bet365 archive odds
+        probe_id, probe_href = first_id, first_href
+        tmpl, arch_tmpl, first_res = discover_odds_endpoint(page, probe_href, probe_id)
         odds_template_box["template"] = tmpl
-        odds_template_box["first_id"] = first_id
+        odds_template_box["arch_template"] = arch_tmpl
+        odds_template_box["first_id"] = probe_id
         odds_template_box["first_res"] = first_res
         # Return to listing page so same-origin relative fetch works cleanly
         try:
@@ -406,8 +466,9 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
         current = None
         is_b365 = False
 
+        oids = []
         if match_id == odds_template_box.get("first_id") and odds_template_box.get("first_res"):
-            opening, current = odds_template_box["first_res"]
+            opening, current, oids = odds_template_box["first_res"]
             is_b365 = True
             b365_count += 1
         elif not api_blocked:
@@ -424,7 +485,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
                         consec_429 = 0
                         res = extract_b365_from_payload(r.get("text", ""))
                         if res:
-                            opening, current = res
+                            opening, current, oids = res
                             is_b365 = True
                             b365_count += 1
                             break
@@ -447,6 +508,20 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
                         logged_sample = True
                         print(f"Sample odds endpoint error: {exc}")
             time.sleep(0.3)
+
+        if is_b365 and oids and odds_template_box.get("arch_template"):
+            arch_tmpl = odds_template_box["arch_template"]
+            for idx_o, (oid_val, bid_val, has_arch) in enumerate(oids[:3]):
+                if has_arch and oid_val:
+                    a_url = arch_tmpl.replace("{OID}", oid_val).replace("{BID}", bid_val)
+                    try:
+                        ar = fetch_url_via_browser(page, a_url)
+                        if ar.get("status") == 200:
+                            op_val = extract_opening_from_archive_text(ar.get("text", ""))
+                            if op_val and 1.01 <= op_val <= 99.99:
+                                opening[idx_o] = op_val
+                    except Exception:
+                        pass
 
         if not opening and page_odds:
             opening = page_odds
@@ -499,7 +574,7 @@ def scrape_upcoming():
 
     matches = []
     seen_ids = set()
-    odds_template_box = {"probed": False, "template": None, "first_id": None, "first_res": None}
+    odds_template_box = {"probed": False, "template": None, "arch_template": None, "first_id": None, "first_res": None}
 
     proxy_cfg = parse_proxy_config(PROXY_URL)
     if proxy_cfg:
