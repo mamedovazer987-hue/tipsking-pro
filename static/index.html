@@ -172,7 +172,7 @@
         <div id="bulletinList" class="max-h-72 space-y-1.5 overflow-y-auto pr-1"></div>
         <div id="bulletinSignalsBox" class="mt-3 hidden rounded-xl border border-amber-500/35 bg-slate-950/80 p-3">
           <div class="mb-2 flex items-center justify-between">
-            <span class="text-xs font-extrabold text-amber-300">⚡ Günün Güclü Siqnalları (75%+)</span>
+            <span class="text-xs font-extrabold text-amber-300">⚡ Günün Güclü Siqnalları (70%+)</span>
             <button id="closeSignalsBtn" type="button" class="text-[11px] font-semibold text-slate-400">Bağla</button>
           </div>
           <div id="bulletinSignalsList" class="max-h-60 space-y-1.5 overflow-y-auto pr-1"></div>
@@ -1336,7 +1336,7 @@
       for (const [side, op, cur] of pairs) {
         if (op > 0 && cur > 0 && cur < op) {
           const dropPct = ((op - cur) / op) * 100;
-          if (dropPct >= 4.0 && (!best || dropPct > best.dropPct)) {
+          if (dropPct >= 2.5 && (!best || dropPct > best.dropPct)) {
             best = { side, open: op, cur, dropPct };
           }
         }
@@ -1601,10 +1601,10 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             tier: state.activeTier,
-            tolerance: state.tolerance > 0 ? state.tolerance : 0.03,
+            tolerance: state.tolerance > 0 ? state.tolerance : 0.05,
             dateDays: state.dateDays,
             minSamples: 5,
-            minPct: 75
+            minPct: 70
           })
         });
         const sigs = res.signals || [];
@@ -1612,7 +1612,7 @@
         const surp = res.surpriseCoupon || [];
 
         if (!sigs.length && !banko.length && !surp.length) {
-          list.innerHTML = '<p class="py-2 text-center text-xs text-slate-400">75%+ güclü siqnal tapılmadı (toleransı artırıb yoxlaya bilərsiniz).</p>';
+          list.innerHTML = '<p class="py-2 text-center text-xs text-slate-400">70%+ güclü siqnal tapılmadı (toleransı artırıb yoxlaya bilərsiniz).</p>';
           return;
         }
 
