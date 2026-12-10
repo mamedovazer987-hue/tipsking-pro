@@ -18,7 +18,7 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: |
-          pip install playwright beautifulsoup4
+          pip install playwright beautifulsoup4 openpyxl
           playwright install chromium
       - name: Fetch 2-day bulletin
         env:
@@ -28,6 +28,6 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add data/bugun_oyunlar.json
+          git add data/bugun_oyunlar.json data/yeni_oyunlar.xlsx
           git diff --staged --quiet || git commit -m "Auto update 2-day bugun_oyunlar.json"
           git push
