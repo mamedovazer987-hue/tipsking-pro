@@ -8,7 +8,7 @@ from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
 OUTPUT_JSON = os.environ.get("OUTPUT_UPCOMING_JSON", "data/bugun_oyunlar.json")
-MAX_PER_DAY = int(os.environ.get("MAX_UPCOMING_PER_DAY", "350"))
+MAX_PER_DAY = int(os.environ.get("MAX_UPCOMING_PER_DAY", "120"))
 BAKU_TZ = timezone(timedelta(hours=4))
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -70,47 +70,40 @@ def dismiss_popups(page):
 
 
 def fetch_page_html(page, url):
-    for attempt in range(2):
+    for attempt in range(3):
         try:
-            page.goto(url, wait_until="networkidle", timeout=45000)
+            page.goto(url, wait_until="domcontentloaded", timeout=45000)
         except Exception:
-            try:
-                page.goto(url, wait_until="domcontentloaded", timeout=45000)
-            except Exception:
-                pass
-        page.wait_for_timeout(3000)
+            pass
+        page.wait_for_timeout(3500)
         dismiss_popups(page)
-        for _ in range(4):
+        for _ in range(3):
             page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            page.wait_for_timeout(600)
+            page.wait_for_timeout(500)
         html = page.content()
         if len(html) > 5000:
             return html
-        print(f"Attempt {attempt + 1} returned small HTML ({len(html)} bytes), retrying...")
-        page.wait_for_timeout(2500)
+        print(f"Attempt {attempt + 1} returned small HTML ({len(html)} bytes), waiting before retry...")
+        page.wait_for_timeout(4000)
     return page.content()
 
 
 def extract_teams_from_link(link, slug):
-    # 1) Direct text with " - "
     txt = link.get_text(" ", strip=True)
     if " - " in txt:
         parts = [p.strip() for p in txt.split(" - ", 1)]
         if parts[0] and parts[1]:
             return parts[0], parts[1]
 
-    # 2) Child elements inside <a> (e.g. two team spans/divs)
     child_texts = []
     for el in link.find_all(["span", "div", "p", "strong"], recursive=True):
         t = el.get_text(" ", strip=True)
         if t and t != "-" and not re.fullmatch(r"\d{1,2}:\d{2}", t) and t not in child_texts:
-            # skip container elements that contain other child elements with text
             if not el.find(["span", "div", "p"]):
                 child_texts.append(t)
     if len(child_texts) >= 2:
         return child_texts[0], child_texts[1]
 
-    # 3) Parent container children
     parent = link.parent
     if parent:
         p_texts = [
@@ -124,7 +117,6 @@ def extract_teams_from_link(link, slug):
         if len(p_texts) >= 2:
             return p_texts[0], p_texts[1]
 
-    # 4) Fallback from URL slug
     if "-" in slug:
         words = slug.split("-")
         mid = len(words) // 2
@@ -132,11 +124,28 @@ def extract_teams_from_link(link, slug):
     return "", ""
 
 
-def scrape_day(page, context, target_dt, day_key, day_label, seen_ids, is_today=False):
+def fetch_odds_via_browser(page, match_id):
+    return page.evaluate(
+        """async (mid) => {
+            try {
+                const res = await fetch(`/match-odds/${mid}/1/1x2/`, {
+                    headers: { "X-Requested-With": "XMLHttpRequest" },
+                    credentials: "same-origin"
+                });
+                const text = await res.text();
+                return { status: res.status, text };
+            } catch (e) {
+                return { status: 0, text: String(e) };
+            }
+        }""",
+        match_id,
+    )
+
+
+def scrape_day(page, target_dt, day_key, day_label, seen_ids):
     url = (
         f"https://www.betexplorer.com/next/football/"
-        if is_today
-        else f"https://www.betexplorer.com/next/football/?year={target_dt.year}&month={target_dt.month:02d}&day={target_dt.day:02d}"
+        f"?year={target_dt.year}&month={target_dt.month:02d}&day={target_dt.day:02d}"
     )
     print(f"Fetching {day_label} ({target_dt.strftime('%d.%m.%Y')}): {url}")
     html = fetch_page_html(page, url)
@@ -172,41 +181,42 @@ def scrape_day(page, context, target_dt, day_key, day_label, seen_ids, is_today=
 
         candidates.append((kickoff, league, home, away, href, match_id))
 
-    if not candidates:
-        sample_hrefs = [a["href"] for a in soup.find_all("a", href=True) if "/football/" in a["href"]][:15]
-        print(f"0 candidates! Sample /football/ hrefs: {sample_hrefs}")
-
     print(f"Found {len(candidates)} candidate matches for {day_label}. Checking Bet365 opening odds...")
     day_matches = []
     date_str = target_dt.strftime("%d.%m.%Y")
     debug_logged = False
+    consecutive_429 = 0
 
     for kickoff, league, home, away, href, match_id in candidates:
         if len(day_matches) >= MAX_PER_DAY:
             break
-        match_url = f"https://www.betexplorer.com{href}" if href.startswith("/") else href
         try:
-            odds_api = f"https://www.betexplorer.com/match-odds/{match_id}/1/1x2/"
-            resp = context.request.get(
-                odds_api,
-                headers={
-                    "User-Agent": UA,
-                    "Referer": match_url,
-                    "X-Requested-With": "XMLHttpRequest",
-                },
-                timeout=15000,
-            )
-            if not resp.ok:
+            r = fetch_odds_via_browser(page, match_id)
+            status = r.get("status", 0)
+            if status == 429:
+                consecutive_429 += 1
                 if not debug_logged:
-                    print(f"Sample odds API non-OK: {resp.status} for {odds_api}")
+                    print(f"Hit 429 on {match_id}, waiting 8s before retry...")
+                    debug_logged = True
+                time.sleep(8)
+                r = fetch_odds_via_browser(page, match_id)
+                status = r.get("status", 0)
+                if status == 429:
+                    if consecutive_429 >= 3:
+                        print("3 consecutive 429s — stopping day early to preserve collected matches.")
+                        break
+                    continue
+
+            if status != 200:
+                if not debug_logged:
+                    print(f"Sample odds API non-200: {status} for {match_id}")
                     debug_logged = True
                 continue
-            data = resp.json()
+
+            consecutive_429 = 0
+            data = json.loads(r.get("text", "{}"))
             res = extract_b365_opening_from_odds_json(data)
             if not res:
-                if not debug_logged:
-                    print(f"Sample odds API had no Bet365 row for {match_id}; html len={len(data.get('odds', ''))}")
-                    debug_logged = True
                 continue
             opening, current = res
             seen_ids.add(match_id)
@@ -225,10 +235,10 @@ def scrape_day(page, context, target_dt, day_key, day_label, seen_ids, is_today=
                 "curX": current[1],
                 "cur2": current[2],
             })
-            time.sleep(0.08)
+            time.sleep(0.55)
         except Exception as exc:
             if not debug_logged:
-                print(f"Sample odds API error for {match_id}: {exc}")
+                print(f"Sample odds error for {match_id}: {exc}")
                 debug_logged = True
             continue
 
@@ -252,8 +262,16 @@ def scrape_upcoming():
         context = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900})
         page = context.new_page()
 
-        matches.extend(scrape_day(page, context, today_dt, "today", "Bu gün", seen_ids, is_today=True))
-        matches.extend(scrape_day(page, context, tomorrow_dt, "tomorrow", "Sabah", seen_ids, is_today=False))
+        # Warm up session on homepage first
+        try:
+            page.goto("https://www.betexplorer.com/", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_timeout(2000)
+            dismiss_popups(page)
+        except Exception:
+            pass
+
+        matches.extend(scrape_day(page, today_dt, "today", "Bu gün", seen_ids))
+        matches.extend(scrape_day(page, tomorrow_dt, "tomorrow", "Sabah", seen_ids))
 
         browser.close()
 
