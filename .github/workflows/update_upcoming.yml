@@ -2,7 +2,7 @@ name: Update 2-Day Bulletin
 
 on:
   schedule:
-    - cron: '0 */2 * * *'
+    - cron: '0 */4 * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +21,8 @@ jobs:
           pip install playwright beautifulsoup4
           playwright install chromium
       - name: Fetch 2-day bulletin
+        env:
+          PROXY_URL: ${{ secrets.PROXY_URL }}
         run: python upcoming_updater.py
       - name: Save bulletin to repo
         run: |
