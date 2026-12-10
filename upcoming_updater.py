@@ -3,32 +3,13 @@ import os
 import re
 import time
 from datetime import datetime, timedelta, timezone
+from urllib.parse import urlparse
 
 from bs4 import BeautifulSoup
 from playwright.sync_api import sync_playwright
 
 OUTPUT_JSON = os.environ.get("OUTPUT_UPCOMING_JSON", "data/bugun_oyunlar.json")
 PROXY_URL = os.environ.get("PROXY_URL", "").strip()
-
-
-def parse_proxy_config(raw):
-    raw = (raw or "").strip()
-    if not raw:
-        return None
-    # Support Webshare "ip:port:user:pass" format as well as "http://user:pass@ip:port"
-    if "://" not in raw and raw.count(":") == 3:
-        host, port, user, pwd = raw.split(":", 3)
-        return {"server": f"http://{host}:{port}", "username": user, "password": pwd}
-    if "://" not in raw:
-        raw = "http://" + raw
-    from urllib.parse import urlparse
-    u = urlparse(raw)
-    cfg = {"server": f"{u.scheme}://{u.hostname}:{u.port}"}
-    if u.username:
-        cfg["username"] = u.username
-    if u.password:
-        cfg["password"] = u.password
-    return cfg
 MAX_PER_DAY = int(os.environ.get("MAX_UPCOMING_PER_DAY", "350"))
 BAKU_TZ = timezone(timedelta(hours=4))
 UA = (
@@ -40,8 +21,25 @@ MATCH_HREF_RE = re.compile(r"^/(?:football|soccer)/([^/]+)/([^/]+)/([^/]+)/([A-Z
 ODD_RE = re.compile(r"^\d{1,2}\.\d{2}$")
 
 
-def extract_b365_opening_from_odds_json(data):
-    html = data.get("odds", "") if isinstance(data, dict) else ""
+def parse_proxy_config(raw):
+    raw = (raw or "").strip()
+    if not raw:
+        return None
+    if "://" not in raw and raw.count(":") == 3:
+        host, port, user, pwd = raw.split(":", 3)
+        return {"server": f"http://{host}:{port}", "username": user, "password": pwd}
+    if "://" not in raw:
+        raw = "http://" + raw
+    u = urlparse(raw)
+    cfg = {"server": f"{u.scheme}://{u.hostname}:{u.port}"}
+    if u.username:
+        cfg["username"] = u.username
+    if u.password:
+        cfg["password"] = u.password
+    return cfg
+
+
+def extract_b365_from_html(html):
     if not html:
         return None
     soup = BeautifulSoup(html, "html.parser")
@@ -74,6 +72,20 @@ def extract_b365_opening_from_odds_json(data):
         if len(opening) == 3:
             return opening, (current if len(current) == 3 else opening)
     return None
+
+
+def extract_b365_from_payload(text):
+    if not text:
+        return None
+    if text.lstrip().startswith("{"):
+        try:
+            data = json.loads(text)
+            html = data.get("odds", "") if isinstance(data, dict) else ""
+            if html:
+                return extract_b365_from_html(html)
+        except Exception:
+            pass
+    return extract_b365_from_html(text)
 
 
 def dismiss_popups(page):
@@ -110,13 +122,13 @@ def extract_teams_from_link(link, slug):
     txt = link.get_text(" ", strip=True)
     if " - " in txt:
         parts = [p.strip() for p in txt.split(" - ", 1)]
-        if parts[0] and parts[1]:
+        if parts[0] and parts[1] and not parts[0].isdigit() and not parts[1].isdigit():
             return parts[0], parts[1]
 
     child_texts = []
     for el in link.find_all(["span", "div", "p", "strong"], recursive=True):
         t = el.get_text(" ", strip=True)
-        if t and t != "-" and not re.fullmatch(r"\d{1,2}:\d{2}", t) and t not in child_texts:
+        if t and t != "-" and not t.isdigit() and not re.fullmatch(r"\d{1,2}:\d{2}", t) and t not in child_texts:
             if not el.find(["span", "div", "p"]):
                 child_texts.append(t)
     if len(child_texts) >= 2:
@@ -129,6 +141,7 @@ def extract_teams_from_link(link, slug):
             for s in parent.select("span, div, p")
             if s.get_text(" ", strip=True)
             and not s.find(["span", "div", "p"])
+            and not s.get_text(" ", strip=True).isdigit()
             and not re.fullmatch(r"\d{1,2}:\d{2}", s.get_text(" ", strip=True))
             and s.get_text(" ", strip=True) != "-"
         ]
@@ -169,13 +182,11 @@ def extract_time_from_row(link):
 
 
 def extract_odds_from_row(link):
-    # Walk up up to 4 parent levels to find the match row container holding 3 odds
     node = link
     for _ in range(4):
         if not node or not node.parent:
             break
         node = node.parent
-        # Check data-odd attributes first
         attr_odds = []
         for el in node.select("[data-odd]"):
             try:
@@ -187,7 +198,6 @@ def extract_odds_from_row(link):
         if len(attr_odds) >= 3:
             return attr_odds[:3]
 
-        # Check visible decimal odd strings like 1.85, 3.40, 4.20
         text_odds = []
         for el in node.find_all(["a", "span", "div", "td", "button"]):
             if el.find(["a", "span", "div", "td", "button"]):
@@ -202,11 +212,52 @@ def extract_odds_from_row(link):
     return None
 
 
-def fetch_odds_via_browser(page, match_id):
+def discover_odds_endpoint(page, match_href, match_id):
+    captured = []
+
+    def on_response(resp):
+        u = resp.url
+        if resp.status == 200 and (match_id in u or "odds" in u.lower()) and not u.endswith((".js", ".css", ".png", ".svg", ".woff2")):
+            try:
+                txt = resp.text()
+                if "bet365" in txt.lower() or "data-odd" in txt.lower() or '"odds"' in txt:
+                    captured.append((u, txt))
+            except Exception:
+                pass
+
+    page.on("response", on_response)
+    full_url = f"https://www.betexplorer.com{match_href}"
+    try:
+        page.goto(full_url, wait_until="domcontentloaded", timeout=35000)
+        page.wait_for_timeout(3000)
+    except Exception:
+        pass
+    page.remove_listener("response", on_response)
+
+    template = None
+    first_res = None
+    for u, txt in captured:
+        res = extract_b365_from_payload(txt)
+        if res:
+            first_res = res
+            if match_id in u:
+                template = u.replace(match_id, "{MID}")
+            break
+
+    if not first_res:
+        first_res = extract_b365_from_html(page.content())
+
+    print(f"Discovered odds endpoint: {template or 'DOM-only'}, sample XHRs={len(captured)}, first_b365={first_res is not None}")
+    if captured and not template:
+        print("Sample captured XHR URLs:", [u for u, _ in captured[:3]])
+    return template, first_res
+
+
+def fetch_url_via_browser(page, url):
     return page.evaluate(
-        """async (mid) => {
+        """async (targetUrl) => {
             try {
-                const res = await fetch(`/match-odds/${mid}/1/1x2/`, {
+                const res = await fetch(targetUrl, {
                     headers: { "X-Requested-With": "XMLHttpRequest" },
                     credentials: "same-origin"
                 });
@@ -216,11 +267,48 @@ def fetch_odds_via_browser(page, match_id):
                 return { status: 0, text: String(e) };
             }
         }""",
-        match_id,
+        url,
     )
 
 
-def scrape_day(page, target_dt, day_key, day_label, seen_ids):
+def scrape_dropping_odds(page):
+    drops = {}
+    url = "https://www.betexplorer.com/football/dropping-odds/"
+    print(f"Fetching dropping odds: {url}")
+    html = fetch_page_html(page, url)
+    soup = BeautifulSoup(html, "html.parser")
+    for link in soup.find_all("a", href=True):
+        href = link["href"].split("#")[0].split("?")[0]
+        m = MATCH_HREF_RE.match(href)
+        if not m:
+            continue
+        match_id = m.group(4)
+        tr = link.find_parent("tr")
+        if not tr:
+            continue
+        row_txt = tr.get_text(" ", strip=True)
+        m_pct = re.search(r"(\d{1,2})\s*%", row_txt)
+        if not m_pct:
+            continue
+        drop_pct = float(m_pct.group(1))
+        drop_side = "1"
+        tds = tr.select("td")
+        for idx, td in enumerate(tds):
+            td_txt = td.get_text(" ", strip=True)
+            if "Drop" in td_txt or "%" in td_txt:
+                # In BetExplorer dropping-odds table: 0=match, 1=Drop%, 2=1, 3=X, 4=2
+                if idx == 2:
+                    drop_side = "1"
+                elif idx == 3:
+                    drop_side = "X"
+                elif idx == 4:
+                    drop_side = "2"
+        drops[match_id] = {"dropSide": drop_side, "dropPct": drop_pct}
+    print(f"Found {len(drops)} matches on BetExplorer dropping-odds page.")
+    return drops
+
+
+def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box, drops_map):
     url = (
         f"https://www.betexplorer.com/next/football/"
         f"?year={target_dt.year}&month={target_dt.month:02d}&day={target_dt.day:02d}"
@@ -251,11 +339,25 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
 
         league = f"{country.replace('-', ' ').title()}: {league_slug.replace('-', ' ').title()}"
         kickoff = extract_time_from_row(link)
-
         page_odds = extract_odds_from_row(link)
-        candidates.append((kickoff, league, home, away, match_id, page_odds))
+        candidates.append((kickoff, league, home, away, match_id, href, page_odds))
 
     print(f"Found {len(candidates)} candidate matches for {day_label}.")
+
+    if candidates and odds_template_box["template"] is None and not odds_template_box["probed"]:
+        odds_template_box["probed"] = True
+        _, _, _, _, first_id, first_href, _ = candidates[0]
+        tmpl, first_res = discover_odds_endpoint(page, first_href, first_id)
+        odds_template_box["template"] = tmpl
+        odds_template_box["first_id"] = first_id
+        odds_template_box["first_res"] = first_res
+        # Return to listing page so same-origin relative fetch works cleanly
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=35000)
+            page.wait_for_timeout(1000)
+        except Exception:
+            pass
+
     day_matches = []
     date_str = target_dt.strftime("%d.%m.%Y")
     api_blocked = False
@@ -263,7 +365,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
     b365_count = 0
     logged_sample = False
 
-    for kickoff, league, home, away, match_id, page_odds in candidates:
+    for kickoff, league, home, away, match_id, href, page_odds in candidates:
         if len(day_matches) >= MAX_PER_DAY:
             break
 
@@ -271,38 +373,47 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
         current = None
         is_b365 = False
 
-        if not api_blocked:
-            try:
-                r = fetch_odds_via_browser(page, match_id)
-                if r.get("status") == 200:
-                    consec_429 = 0
-                    data = json.loads(r.get("text", "{}"))
-                    res = extract_b365_opening_from_odds_json(data)
-                    if res:
-                        opening, current = res
-                        is_b365 = True
-                        b365_count += 1
-                    if not logged_sample:
-                        logged_sample = True
-                        print(f"Sample /match-odds/ ({home}-{away}, time={kickoff!r}): status=200, b365={is_b365}, open={opening}, cur={current}")
-                        if not is_b365:
-                            print("Sample odds HTML snippet:", str(data.get("odds", ""))[:300])
-                elif r.get("status") == 429:
-                    consec_429 += 1
-                    if consec_429 >= 3:
-                        print("BetExplorer /match-odds/ returned 429 x3; using page 1X2 odds for remaining matches.")
-                        api_blocked = True
+        if match_id == odds_template_box.get("first_id") and odds_template_box.get("first_res"):
+            opening, current = odds_template_box["first_res"]
+            is_b365 = True
+            b365_count += 1
+        elif not api_blocked:
+            endpoints = []
+            if odds_template_box.get("template"):
+                endpoints.append(odds_template_box["template"].replace("{MID}", match_id))
+            else:
+                endpoints.append(f"/gres/ajax/matchodds.php?p=1&e={match_id}&b=1x2")
+
+            for ep in endpoints:
+                try:
+                    r = fetch_url_via_browser(page, ep)
+                    if r.get("status") == 200:
+                        consec_429 = 0
+                        res = extract_b365_from_payload(r.get("text", ""))
+                        if res:
+                            opening, current = res
+                            is_b365 = True
+                            b365_count += 1
+                            break
+                        if not logged_sample:
+                            logged_sample = True
+                            print(f"Sample odds endpoint ({home}-{away}, time={kickoff!r}): status=200, b365=False")
+                    elif r.get("status") == 429:
+                        consec_429 += 1
+                        if consec_429 >= 3:
+                            print("BetExplorer odds endpoint returned 429 x3; using page 1X2 odds.")
+                            api_blocked = True
+                        else:
+                            time.sleep(1.5)
                     else:
-                        time.sleep(1.5)
-                else:
+                        if not logged_sample:
+                            logged_sample = True
+                            print(f"Sample odds endpoint ({home}-{away}, time={kickoff!r}): status={r.get('status')} url={ep}")
+                except Exception as exc:
                     if not logged_sample:
                         logged_sample = True
-                        print(f"Sample /match-odds/ ({home}-{away}): status={r.get('status')}")
-            except Exception as exc:
-                if not logged_sample:
-                    logged_sample = True
-                    print(f"Sample /match-odds/ error: {exc}")
-            time.sleep(0.35)
+                        print(f"Sample odds endpoint error: {exc}")
+            time.sleep(0.3)
 
         if not opening and page_odds:
             opening = page_odds
@@ -312,7 +423,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
             continue
 
         seen_ids.add(match_id)
-        day_matches.append({
+        item = {
             "day": day_key,
             "dayLabel": day_label,
             "date": date_str,
@@ -327,12 +438,25 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
             "curX": current[1],
             "cur2": current[2],
             "b365": is_b365,
-        })
+        }
+        if match_id in drops_map:
+            item["dropSide"] = drops_map[match_id]["dropSide"]
+            item["dropPct"] = drops_map[match_id]["dropPct"]
+        day_matches.append(item)
 
     print(f"Bet365 opening odds extracted for {b365_count}/{len(day_matches)} matches ({day_label}).")
-
     print(f"Collected {len(day_matches)} matches for {day_label}.")
     return day_matches
+
+
+def parse_kickoff_ts(date_str, time_str):
+    try:
+        if not date_str or not time_str:
+            return None
+        dt = datetime.strptime(f"{date_str} {time_str}", "%d.%m.%Y %H:%M")
+        return int(dt.replace(tzinfo=BAKU_TZ).timestamp())
+    except Exception:
+        return None
 
 
 def scrape_upcoming():
@@ -342,6 +466,7 @@ def scrape_upcoming():
 
     matches = []
     seen_ids = set()
+    odds_template_box = {"probed": False, "template": None, "first_id": None, "first_res": None}
 
     proxy_cfg = parse_proxy_config(PROXY_URL)
     if proxy_cfg:
@@ -358,41 +483,83 @@ def scrape_upcoming():
         page = context.new_page()
         page.route("**/*", lambda route: route.abort() if route.request.resource_type in ("image", "media", "font", "stylesheet") else route.continue_())
 
-        matches.extend(scrape_day(page, today_dt, "today", "Bu gün", seen_ids))
-        matches.extend(scrape_day(page, tomorrow_dt, "tomorrow", "Sabah", seen_ids))
+        drops_map = scrape_dropping_odds(page)
+        matches.extend(scrape_day(page, today_dt, "today", "Bu gün", seen_ids, odds_template_box, drops_map))
+        matches.extend(scrape_day(page, tomorrow_dt, "tomorrow", "Sabah", seen_ids, odds_template_box, drops_map))
 
         browser.close()
 
-    # Preserve earliest opening odds if OUTPUT_JSON already has matches from earlier today
+    now_ts = int(now_baku.timestamp())
     prev_open = {}
+    old_matches = []
+    old_finished = []
     if os.path.exists(OUTPUT_JSON):
         try:
             with open(OUTPUT_JSON, "r", encoding="utf-8") as pf:
                 old_data = json.load(pf)
-            for om in old_data.get("matches", []):
+            old_matches = old_data.get("matches", [])
+            old_finished = old_data.get("finished", [])
+            for om in old_matches + old_finished:
                 k = (om.get("date", ""), str(om.get("home", "")).lower(), str(om.get("away", "")).lower())
                 if om.get("b365") and om.get("open1") and om.get("openX") and om.get("open2"):
                     prev_open[k] = (om["open1"], om["openX"], om["open2"])
         except Exception:
             pass
 
+    active_matches = []
+    finished_map = {}
+
+    for fm in old_finished:
+        k = (fm.get("date", ""), str(fm.get("home", "")).lower(), str(fm.get("away", "")).lower())
+        fts = fm.get("finishedTs") or fm.get("kickoffTs") or parse_kickoff_ts(fm.get("date", ""), fm.get("time", "")) or now_ts
+        if now_ts - fts <= 86400:
+            fm["finishedTs"] = fts
+            finished_map[k] = fm
+
+    new_keys = set()
     for m in matches:
         k = (m.get("date", ""), str(m.get("home", "")).lower(), str(m.get("away", "")).lower())
+        new_keys.add(k)
         if not m.get("b365") and k in prev_open:
             m["open1"], m["openX"], m["open2"] = prev_open[k]
             m["b365"] = True
+        kts = parse_kickoff_ts(m.get("date", ""), m.get("time", ""))
+        if kts:
+            m["kickoffTs"] = kts
+        if kts and (now_ts - kts >= 7200):
+            if now_ts - kts <= 86400:
+                m["finishedTs"] = kts
+                finished_map[k] = m
+        else:
+            active_matches.append(m)
+
+    for om in old_matches:
+        k = (om.get("date", ""), str(om.get("home", "")).lower(), str(om.get("away", "")).lower())
+        if k not in new_keys and k not in finished_map:
+            fts = om.get("kickoffTs") or parse_kickoff_ts(om.get("date", ""), om.get("time", "")) or now_ts
+            if now_ts - fts <= 86400:
+                om["finishedTs"] = fts
+                finished_map[k] = om
+
+    active_matches.sort(key=lambda x: (
+        0 if x.get("day") == "today" else 1,
+        x.get("kickoffTs") or 9999999999,
+        x.get("time") or "99:99",
+    ))
+    finished_list = sorted(finished_map.values(), key=lambda x: x.get("finishedTs") or 0, reverse=True)
 
     os.makedirs(os.path.dirname(OUTPUT_JSON) or ".", exist_ok=True)
     payload = {
         "date": f"{today_dt.strftime('%d.%m.%Y')} - {tomorrow_dt.strftime('%d.%m.%Y')}",
         "days": [today_dt.strftime("%d.%m.%Y"), tomorrow_dt.strftime("%d.%m.%Y")],
         "updatedAt": now_baku.strftime("%d.%m.%Y %H:%M"),
-        "count": len(matches),
-        "matches": matches,
+        "count": len(active_matches),
+        "matches": active_matches,
+        "finished": finished_list,
     }
     with open(OUTPUT_JSON, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
-    print(f"Saved {len(matches)} total 2-day matches to {OUTPUT_JSON}")
+    print(f"Saved {len(active_matches)} active + {len(finished_list)} finished matches to {OUTPUT_JSON}")
 
 
 if __name__ == "__main__":
