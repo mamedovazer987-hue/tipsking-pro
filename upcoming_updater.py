@@ -15,6 +15,7 @@ UA = (
     "AppleWebKit/537.36 (KHTML, like Gecko) "
     "Chrome/128.0.0.0 Safari/537.36"
 )
+MATCH_HREF_RE = re.compile(r"^/(?:football|soccer)/([^/]+)/([^/]+)/([^/]+)/([A-Za-z0-9]{6,12})/?$")
 
 
 def extract_b365_opening_from_odds_json(data):
@@ -41,7 +42,7 @@ def extract_b365_opening_from_odds_json(data):
 
         opening = []
         current = []
-        for td in tr.select("td.table-main__detail-odds")[:3]:
+        for td in tr.select("td.table-main__detail-odds, td[data-opening-odd], td[data-odd]")[:3]:
             raw_open = td.get("data-opening-odd") or td.get("data-odd") or td.get_text(" ", strip=True)
             raw_cur = td.get("data-odd") or td.get_text(" ", strip=True)
             try:
@@ -68,105 +69,112 @@ def dismiss_popups(page):
             pass
 
 
-def parse_teams_and_time(tr, link):
-    tt_cell = tr.select_one("td.table-matches__tt")
-    kickoff = ""
-    home = ""
-    away = ""
-
-    if tt_cell:
-        spans = [s.get_text(" ", strip=True) for s in tt_cell.select("span") if s.get_text(" ", strip=True)]
-        for sp in list(spans):
-            if re.fullmatch(r"\d{1,2}:\d{2}", sp):
-                kickoff = sp
-                spans.remove(sp)
-                break
-        if len(spans) >= 2:
-            home, away = spans[0], spans[1]
-
-    if not home or not away:
-        teams_text = link.get_text(" ", strip=True)
-        if " - " in teams_text:
-            home, away = [t.strip() for t in teams_text.split(" - ", 1)]
-        else:
-            sub_spans = [s.get_text(" ", strip=True) for s in link.select("span, strong") if s.get_text(" ", strip=True)]
-            if len(sub_spans) >= 2:
-                home, away = sub_spans[0], sub_spans[1]
-
-    if not kickoff:
-        time_el = tr.select_one("span.table-main__time, td.table-main__time, span.table-matches__time")
-        if time_el:
-            kickoff = time_el.get_text(" ", strip=True)
-    if not kickoff:
-        m_time = re.search(r"\b(\d{1,2}:\d{2})\b", tr.get_text(" ", strip=True))
-        kickoff = m_time.group(1) if m_time else ""
-
-    return kickoff, home, away
+def fetch_page_html(page, url):
+    for attempt in range(2):
+        try:
+            page.goto(url, wait_until="networkidle", timeout=45000)
+        except Exception:
+            try:
+                page.goto(url, wait_until="domcontentloaded", timeout=45000)
+            except Exception:
+                pass
+        page.wait_for_timeout(3000)
+        dismiss_popups(page)
+        for _ in range(4):
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(600)
+        html = page.content()
+        if len(html) > 5000:
+            return html
+        print(f"Attempt {attempt + 1} returned small HTML ({len(html)} bytes), retrying...")
+        page.wait_for_timeout(2500)
+    return page.content()
 
 
-def scrape_day(page, context, target_dt, day_key, day_label, seen_ids):
+def extract_teams_from_link(link, slug):
+    # 1) Direct text with " - "
+    txt = link.get_text(" ", strip=True)
+    if " - " in txt:
+        parts = [p.strip() for p in txt.split(" - ", 1)]
+        if parts[0] and parts[1]:
+            return parts[0], parts[1]
+
+    # 2) Child elements inside <a> (e.g. two team spans/divs)
+    child_texts = []
+    for el in link.find_all(["span", "div", "p", "strong"], recursive=True):
+        t = el.get_text(" ", strip=True)
+        if t and t != "-" and not re.fullmatch(r"\d{1,2}:\d{2}", t) and t not in child_texts:
+            # skip container elements that contain other child elements with text
+            if not el.find(["span", "div", "p"]):
+                child_texts.append(t)
+    if len(child_texts) >= 2:
+        return child_texts[0], child_texts[1]
+
+    # 3) Parent container children
+    parent = link.parent
+    if parent:
+        p_texts = [
+            s.get_text(" ", strip=True)
+            for s in parent.select("span, div, p")
+            if s.get_text(" ", strip=True)
+            and not s.find(["span", "div", "p"])
+            and not re.fullmatch(r"\d{1,2}:\d{2}", s.get_text(" ", strip=True))
+            and s.get_text(" ", strip=True) != "-"
+        ]
+        if len(p_texts) >= 2:
+            return p_texts[0], p_texts[1]
+
+    # 4) Fallback from URL slug
+    if "-" in slug:
+        words = slug.split("-")
+        mid = len(words) // 2
+        return " ".join(words[:mid]).title(), " ".join(words[mid:]).title()
+    return "", ""
+
+
+def scrape_day(page, context, target_dt, day_key, day_label, seen_ids, is_today=False):
     url = (
         f"https://www.betexplorer.com/next/football/"
-        f"?year={target_dt.year}&month={target_dt.month:02d}&day={target_dt.day:02d}"
+        if is_today
+        else f"https://www.betexplorer.com/next/football/?year={target_dt.year}&month={target_dt.month:02d}&day={target_dt.day:02d}"
     )
     print(f"Fetching {day_label} ({target_dt.strftime('%d.%m.%Y')}): {url}")
-    page.goto(url, wait_until="domcontentloaded", timeout=45000)
-    page.wait_for_timeout(3000)
-    dismiss_popups(page)
-    for _ in range(4):
-        page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-        page.wait_for_timeout(600)
-
-    html = page.content()
+    html = fetch_page_html(page, url)
     print(f"Page title: {page.title()!r}, HTML bytes: {len(html)}")
+
     soup = BeautifulSoup(html, "html.parser")
-    current_league = "Futbol"
     candidates = []
+    local_seen = set()
 
-    rows = soup.select("table.table-matches tr, table.table-main tr")
-    if not rows:
-        rows = soup.select("table tr")
-        table_classes = [t.get("class") for t in soup.select("table")[:5]]
-        print(f"Fallback table tr used ({len(rows)} rows). Table classes: {table_classes}")
-
-    for tr in rows:
-        tr_classes = tr.get("class") or []
-        if "js-tournament" in tr_classes:
-            txt = tr.get_text(" ", strip=True)
-            if txt:
-                current_league = txt
+    for link in soup.find_all("a", href=True):
+        href = link["href"].split("#")[0].split("?")[0]
+        m = MATCH_HREF_RE.match(href)
+        if not m:
             continue
-
-        th = tr.select_one("th")
-        if th and not tr.select_one("a[href*='/football/'], a[href*='/soccer/']"):
-            txt = th.get_text(" ", strip=True)
-            if txt:
-                current_league = txt
+        country, league_slug, match_slug, match_id = m.groups()
+        if match_id in seen_ids or match_id in local_seen:
             continue
-
-        link = (
-            tr.select_one("a.in-match")
-            or tr.select_one("td.table-matches__tt a")
-            or tr.select_one("td.h-text-left a")
-            or tr.select_one("a[href*='/football/']")
-            or tr.select_one("a[href*='/soccer/']")
-        )
-        if not link:
+        if match_id in ("results", "fixtures", "standings", "next"):
             continue
+        local_seen.add(match_id)
 
-        href = link.get("href", "")
-        parts = [pt for pt in href.strip("/").split("/") if pt]
-        if len(parts) < 4:
-            continue
-        match_id = parts[-1]
-        if not match_id or match_id in seen_ids or match_id in ("results", "fixtures", "standings"):
-            continue
-
-        kickoff, home, away = parse_teams_and_time(tr, link)
+        home, away = extract_teams_from_link(link, match_slug)
         if not home or not away:
             continue
 
-        candidates.append((kickoff, current_league, home, away, href, match_id))
+        league = f"{country.replace('-', ' ').title()}: {league_slug.replace('-', ' ').title()}"
+        kickoff = ""
+        container = link.find_parent(["tr", "li", "div"])
+        if container:
+            m_time = re.search(r"\b(\d{1,2}:\d{2})\b", container.get_text(" ", strip=True))
+            if m_time:
+                kickoff = m_time.group(1)
+
+        candidates.append((kickoff, league, home, away, href, match_id))
+
+    if not candidates:
+        sample_hrefs = [a["href"] for a in soup.find_all("a", href=True) if "/football/" in a["href"]][:15]
+        print(f"0 candidates! Sample /football/ hrefs: {sample_hrefs}")
 
     print(f"Found {len(candidates)} candidate matches for {day_label}. Checking Bet365 opening odds...")
     day_matches = []
@@ -237,12 +245,15 @@ def scrape_upcoming():
     seen_ids = set()
 
     with sync_playwright() as p:
-        browser = p.chromium.launch(headless=True)
-        context = browser.new_context(user_agent=UA)
+        browser = p.chromium.launch(
+            headless=True,
+            args=["--disable-blink-features=AutomationControlled"],
+        )
+        context = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900})
         page = context.new_page()
 
-        matches.extend(scrape_day(page, context, today_dt, "today", "Bu gün", seen_ids))
-        matches.extend(scrape_day(page, context, tomorrow_dt, "tomorrow", "Sabah", seen_ids))
+        matches.extend(scrape_day(page, context, today_dt, "today", "Bu gün", seen_ids, is_today=True))
+        matches.extend(scrape_day(page, context, tomorrow_dt, "tomorrow", "Sabah", seen_ids, is_today=False))
 
         browser.close()
 
