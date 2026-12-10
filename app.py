@@ -705,10 +705,10 @@ def api_scan_bulletin(user, accounts):
     cols = db.get("columns", [])
     mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else {})
 
-    tol = float(data.get("tolerance", 0.03) or 0.03)
+    tol = float(data.get("tolerance", 0.05) or 0.05)
     date_days = int(data.get("dateDays", 0) or 0)
     min_samples = int(data.get("minSamples", 5) or 5)
-    min_pct = float(data.get("minPct", 75.0) or 75.0)
+    min_pct = float(data.get("minPct", 70.0) or 70.0)
 
     b_payload = _fetch_upcoming_payload(force=False)
     b_matches = b_payload.get("matches", [])
@@ -745,26 +745,32 @@ def api_scan_bulletin(user, accounts):
         if q1 is None or q2 is None or q3 is None:
             continue
 
-        tot = w1 = draw = w2 = over25 = under25 = btts_y = btts_n = cb_hits = 0
-        for o1, o2, o3, h, a, is_cb in indexed:
-            if abs(o1 - q1) <= tol + 1e-6 and abs(o2 - q2) <= tol + 1e-6 and abs(o3 - q3) <= tol + 1e-6:
-                tot += 1
-                if h > a:
-                    w1 += 1
-                elif h == a:
-                    draw += 1
-                else:
-                    w2 += 1
-                if h + a > 2:
-                    over25 += 1
-                else:
-                    under25 += 1
-                if h > 0 and a > 0:
-                    btts_y += 1
-                else:
-                    btts_n += 1
-                if is_cb:
-                    cb_hits += 1
+        def _count_for_tol(t_val):
+            _tot = _w1 = _dr = _w2 = _o25 = _u25 = _by = _bn = _cb = 0
+            for o1, o2, o3, h, a, is_cb in indexed:
+                if abs(o1 - q1) <= t_val + 1e-6 and abs(o2 - q2) <= t_val + 1e-6 and abs(o3 - q3) <= t_val + 1e-6:
+                    _tot += 1
+                    if h > a:
+                        _w1 += 1
+                    elif h == a:
+                        _dr += 1
+                    else:
+                        _w2 += 1
+                    if h + a > 2:
+                        _o25 += 1
+                    else:
+                        _u25 += 1
+                    if h > 0 and a > 0:
+                        _by += 1
+                    else:
+                        _bn += 1
+                    if is_cb:
+                        _cb += 1
+            return _tot, _w1, _dr, _w2, _o25, _u25, _by, _bn, _cb
+
+        tot, w1, draw, w2, over25, under25, btts_y, btts_n, cb_hits = _count_for_tol(tol)
+        if tot < min_samples and tol < 0.08:
+            tot, w1, draw, w2, over25, under25, btts_y, btts_n, cb_hits = _count_for_tol(0.08)
 
         if tot < min_samples:
             continue
