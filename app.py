@@ -6,6 +6,7 @@ import io
 import json
 import os
 import secrets
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -70,19 +71,108 @@ def verify_token(token):
         return None
 
 
+GITHUB_REPO = os.environ.get("GITHUB_REPO", "mamedovazer987-hue/tipsking-pro").strip()
+GITHUB_ACCOUNTS_BRANCH = os.environ.get("GITHUB_ACCOUNTS_BRANCH", "accounts-backup").strip()
+GITHUB_TOKEN = os.environ.get("GITHUB_TOKEN", "").strip()
+_ACCOUNTS_BOOTSTRAPPED = False
+
+
+def _gh_api(path, method="GET", body=None):
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/{path.lstrip('/')}"
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "User-Agent": "TipsKingPro/1.0",
+    }
+    if GITHUB_TOKEN:
+        headers["Authorization"] = f"Bearer {GITHUB_TOKEN}"
+    data = json.dumps(body).encode("utf-8") if body is not None else None
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    with urllib.request.urlopen(req, timeout=12) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _pull_accounts_from_github():
+    if not GITHUB_TOKEN:
+        return None
+    try:
+        res = _gh_api(f"contents/data/accounts.json?ref={GITHUB_ACCOUNTS_BRANCH}")
+        raw_b64 = res.get("content", "")
+        if raw_b64:
+            parsed = json.loads(base64.b64decode(raw_b64).decode("utf-8"))
+            if isinstance(parsed, list) and parsed:
+                return parsed
+    except Exception:
+        pass
+    return None
+
+
+def _push_accounts_to_github(accounts):
+    if not GITHUB_TOKEN:
+        return
+    try:
+        # Ensure backup branch exists (created from main without triggering main deploy)
+        sha = None
+        try:
+            existing = _gh_api(f"contents/data/accounts.json?ref={GITHUB_ACCOUNTS_BRANCH}")
+            sha = existing.get("sha")
+        except Exception:
+            try:
+                _gh_api(f"git/ref/heads/{GITHUB_ACCOUNTS_BRANCH}")
+            except Exception:
+                main_ref = _gh_api("git/ref/heads/main")
+                _gh_api("git/refs", method="POST", body={
+                    "ref": f"refs/heads/{GITHUB_ACCOUNTS_BRANCH}",
+                    "sha": main_ref["object"]["sha"],
+                })
+        content_b64 = base64.b64encode(
+            json.dumps(accounts, ensure_ascii=False, indent=2).encode("utf-8")
+        ).decode("ascii")
+        payload = {
+            "message": "Auto-sync accounts backup",
+            "content": content_b64,
+            "branch": GITHUB_ACCOUNTS_BRANCH,
+        }
+        if sha:
+            payload["sha"] = sha
+        _gh_api("contents/data/accounts.json", method="PUT", body=payload)
+    except Exception:
+        pass
+
+
 def load_accounts():
+    global _ACCOUNTS_BOOTSTRAPPED
+    if not _ACCOUNTS_BOOTSTRAPPED:
+        _ACCOUNTS_BOOTSTRAPPED = True
+        remote = _pull_accounts_from_github()
+        if remote:
+            with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+                json.dump(remote, f, ensure_ascii=False, indent=2)
+            return remote
+
+    local_acc = None
     if os.path.exists(ACCOUNTS_FILE):
-        with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
-            return json.load(f)
+        try:
+            with open(ACCOUNTS_FILE, "r", encoding="utf-8") as f:
+                local_acc = json.load(f)
+        except Exception:
+            local_acc = None
+
     env_acc = os.environ.get("ACCOUNTS_JSON", "").strip()
-    if env_acc:
+    if env_acc and (not local_acc or len(local_acc) <= 1):
         try:
             parsed = json.loads(env_acc)
             if isinstance(parsed, list) and parsed:
-                save_accounts(parsed)
+                with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+                    json.dump(parsed, f, ensure_ascii=False, indent=2)
                 return parsed
         except Exception:
             pass
+
+    if local_acc:
+        return local_acc
+
     default = [
         {
             "username": "mamedov",
@@ -93,13 +183,16 @@ def load_accounts():
             "expiresAt": "",
         }
     ]
-    save_accounts(default)
+    with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(default, f, ensure_ascii=False, indent=2)
     return default
 
 
 def save_accounts(accounts):
     with open(ACCOUNTS_FILE, "w", encoding="utf-8") as f:
         json.dump(accounts, f, ensure_ascii=False, indent=2)
+    if GITHUB_TOKEN:
+        threading.Thread(target=_push_accounts_to_github, args=(list(accounts),), daemon=True).start()
 
 
 GITHUB_RAW_BASE = os.environ.get(
@@ -225,7 +318,9 @@ def _merge_raw_file_into_tier(tier, filename, prefer_github=False):
     raw = fetch_bytes_local_or_github(filename, prefer_github=prefer_github)
     if not raw:
         return 0, 0
-    if filename.lower().endswith(".csv"):
+    if raw[:2] == b"PK":
+        rows, cols = parse_xlsx_bytes(raw)
+    elif filename.lower().endswith(".csv"):
         rows, cols = parse_csv_bytes(raw)
     else:
         rows, cols = parse_xlsx_bytes(raw)
@@ -244,7 +339,7 @@ def sync_github_to_vip(force=False):
     total_added = 0
     current_vip = load_tier_db("vip").get("rows", [])
     if force or len(current_vip) < 500:
-        for base_name in ("baza.xlsx", "baza.csv"):
+        for base_name in ("baza.xlsx", "baza.csv", "baza.xlsx.csv", "baza.xlsx.xlsx"):
             _, added = _merge_raw_file_into_tier("vip", base_name, prefer_github=False)
             total_added += added
             if added > 0:
@@ -262,7 +357,7 @@ def ensure_tier_loaded(tier):
     elif tier == "vip":
         sync_github_to_vip(force=False)
     if len(load_tier_db("simple").get("rows", [])) == 0:
-        for s_name in ("sade_baza.xlsx", "sade_baza.csv"):
+        for s_name in ("sade_baza.xlsx", "sade_baza.csv", "sade_baza.xlsx.xlsx", "sade_baza.xlsx.csv"):
             _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
             if s_added > 0:
                 break
