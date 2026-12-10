@@ -1482,7 +1482,7 @@
       el('couponCartList').innerHTML = couponCart.map((c, idx) => `
         <div class="flex items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-3 py-2">
           <div class="min-w-0 flex-1">
-            <p class="truncate text-xs font-bold text-white">${c.home} - ${c.away}</p>
+            <p class="truncate text-xs font-bold text-white">${c.home} - ${c.away}${c.time ? ` <span class="font-mono text-[10px] font-semibold text-amber-300">🕒 ${c.time}</span>` : ''}</p>
             <p class="text-[10px] text-emerald-300 font-semibold">${c.pick || 'Analiz'} ${c.pct ? `(${c.pct}%)` : ''} · 1: ${c.open1} | X: ${c.openX} | 2: ${c.open2}</p>
           </div>
           <button type="button" data-rm-cpn="${idx}" class="rm-cpn shrink-0 rounded-lg bg-slate-800 px-2 py-1 text-xs font-bold text-rose-400">×</button>
@@ -1626,7 +1626,7 @@
           <button type="button" data-bidx="${bidx}" class="bulletin-item min-w-0 flex-1 text-left active:scale-[0.99] transition">
             <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
               <span class="truncate font-semibold text-amber-300/90">${m.league || 'Futbol'}</span>
-              <span class="flex shrink-0 items-center gap-1 font-mono">${dropBadge}${dayBadge}<span>${m.time || ''}</span></span>
+              <span class="flex shrink-0 items-center gap-1 font-mono">${dropBadge}${dayBadge}${m.time ? `<span class="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] font-bold text-slate-200">🕒 ${m.time}</span>` : ''}</span>
             </div>
             <div class="mt-0.5 flex items-center justify-between gap-2">
               <span class="truncate text-xs font-bold text-white">${m.home} - ${m.away}</span>
@@ -1646,7 +1646,8 @@
           el('odd2Input').value = Number(m.openX).toFixed(2);
           el('odd3Input').value = Number(m.open2).toFixed(2);
           const dayTxt = m.dayLabel ? `${m.dayLabel} · ` : '';
-          el('selectedMatchTitle').textContent = `${dayTxt}${m.home} - ${m.away} (${m.league || ''})`;
+          const timeTxt = m.time ? ` · 🕒 ${m.time}` : '';
+          el('selectedMatchTitle').textContent = `${dayTxt}${m.home} - ${m.away}${timeTxt} (${m.league || ''})`;
           el('selectedMatchOdds').textContent = `1: ${Number(m.open1).toFixed(2)} | X: ${Number(m.openX).toFixed(2)} | 2: ${Number(m.open2).toFixed(2)}`;
           el('selectedMatchBanner').classList.remove('hidden');
           runAnalysis();
@@ -1728,7 +1729,7 @@
                 <span class="text-[11px] font-extrabold text-emerald-300">🏆 Hazır Banko Kupon (${banko.length} oyun)</span>
                 <button type="button" id="copyBankoBtn" class="rounded bg-emerald-500 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">📋 Kopyala</button>
               </div>
-              ${banko.map((b) => `<p class="text-[11px] text-slate-200 truncate">• <strong>${b.home} - ${b.away}</strong> → <span class="text-emerald-300 font-bold">${b.signal} (${b.pct}%)</span></p>`).join('')}
+              ${banko.map((b) => `<p class="text-[11px] text-slate-200 truncate">• ${b.time ? `<span class="font-mono text-[10px] text-amber-300">[${b.time}]</span> ` : ''}<strong>${b.home} - ${b.away}</strong> → <span class="text-emerald-300 font-bold">${b.signal} (${b.pct}%)</span></p>`).join('')}
             </div>`;
         }
         if (surp.length) {
@@ -1738,7 +1739,7 @@
                 <span class="text-[11px] font-extrabold text-purple-300">💎 Hazır Sürpriz Kupon (${surp.length} oyun)</span>
                 <button type="button" id="copySurpBtn" class="rounded bg-purple-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950">📋 Kopyala</button>
               </div>
-              ${surp.map((b) => `<p class="text-[11px] text-slate-200 truncate">• <strong>${b.home} - ${b.away}</strong> → <span class="text-purple-300 font-bold">${b.signal} (${b.pct}%)</span></p>`).join('')}
+              ${surp.map((b) => `<p class="text-[11px] text-slate-200 truncate">• ${b.time ? `<span class="font-mono text-[10px] text-amber-300">[${b.time}]</span> ` : ''}<strong>${b.home} - ${b.away}</strong> → <span class="text-purple-300 font-bold">${b.signal} (${b.pct}%)</span></p>`).join('')}
             </div>`;
         }
 
@@ -1747,7 +1748,7 @@
             <button type="button" data-sidx="${idx}" class="sig-item min-w-0 flex-1 text-left active:scale-[0.99] transition">
               <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
                 <span class="truncate font-semibold text-amber-300">${s.league || 'Futbol'}</span>
-                <span class="shrink-0 font-mono">${s.day === 'tomorrow' ? 'Sabah' : 'Bu gün'} ${s.time || ''}</span>
+                <span class="shrink-0 font-mono text-slate-200 font-semibold">${s.day === 'tomorrow' ? 'Sabah' : 'Bu gün'}${s.time ? ` 🕒 ${s.time}` : ''}</span>
               </div>
               <div class="mt-0.5 flex items-center justify-between gap-2">
                 <span class="truncate text-xs font-bold text-white">${s.home} - ${s.away}</span>
@@ -1775,7 +1776,8 @@
             el('odd1Input').value = Number(s.open1).toFixed(2);
             el('odd2Input').value = Number(s.openX).toFixed(2);
             el('odd3Input').value = Number(s.open2).toFixed(2);
-            el('selectedMatchTitle').textContent = `${s.home} - ${s.away} (${s.league || ''})`;
+            const sTime = s.time ? ` · 🕒 ${s.time}` : '';
+            el('selectedMatchTitle').textContent = `${s.home} - ${s.away}${sTime} (${s.league || ''})`;
             el('selectedMatchOdds').textContent = `1: ${Number(s.open1).toFixed(2)} | X: ${Number(s.openX).toFixed(2)} | 2: ${Number(s.open2).toFixed(2)}`;
             el('selectedMatchBanner').classList.remove('hidden');
             runAnalysis();
