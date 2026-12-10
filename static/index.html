@@ -7,6 +7,8 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="TipsKing Pro" />
   <title>TipsKing Pro — Futbol Əmsal Analizi</title>
+  <link rel="icon" type="image/png" href="/static/logo.png" />
+  <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -47,11 +49,7 @@
   <div id="loginScreen" class="flex min-h-screen items-center justify-center px-4 py-10">
     <div class="glass-card w-full max-w-sm rounded-3xl p-6">
       <div class="mb-6 flex flex-col items-center text-center">
-        <div class="mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/20">
-          <svg class="h-7 w-7" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
-          </svg>
-        </div>
+        <img src="/static/logo.png" alt="TipsKing Logo" class="mb-3 h-20 w-20 rounded-2xl object-cover shadow-lg shadow-emerald-500/20 border border-amber-400/30" />
         <div class="flex items-center gap-1.5">
           <h1 class="text-xl font-extrabold tracking-tight text-white">TIPSKING</h1>
           <span class="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-400">PRO</span>
@@ -68,6 +66,10 @@
           <label for="loginPass" class="mb-1 block text-xs font-medium text-slate-400">Şifrə</label>
           <input id="loginPass" type="password" autocomplete="current-password" placeholder="••••••" class="w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3.5 py-3 text-sm text-white placeholder-slate-600 focus:border-emerald-400 focus:outline-none" />
         </div>
+        <label class="flex cursor-pointer items-center gap-2 select-none pt-0.5">
+          <input id="rememberMe" type="checkbox" class="h-4 w-4 rounded border-slate-600 bg-slate-900 text-emerald-500 accent-emerald-500 focus:ring-emerald-500 focus:ring-offset-0" />
+          <span class="text-xs font-medium text-slate-300">Yadda saxla (login və parol)</span>
+        </label>
         <p id="loginError" class="hidden text-xs font-semibold text-rose-400"></p>
         <button id="loginBtn" type="button" class="w-full rounded-xl bg-gradient-to-r from-emerald-500 to-teal-400 py-3.5 text-sm font-extrabold text-slate-950 shadow-lg shadow-emerald-500/20 active:scale-[0.99] transition">
           Daxil Ol
@@ -83,11 +85,7 @@
     <!-- Top Header -->
     <header class="mb-4 flex items-center justify-between gap-2 pt-1">
       <div class="flex items-center gap-2.5 min-w-0">
-        <div class="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-400 to-cyan-500 text-slate-950 shadow-lg shadow-emerald-500/20">
-          <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24">
-            <path stroke-linecap="round" stroke-linejoin="round" d="M3 13.125C3 12.504 3.504 12 4.125 12h2.25c.621 0 1.125.504 1.125 1.125v6.75C7.5 20.496 6.996 21 6.375 21h-2.25A1.125 1.125 0 013 19.875v-6.75zM9.75 8.625c0-.621.504-1.125 1.125-1.125h2.25c.621 0 1.125.504 1.125 1.125v11.25c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V8.625zM16.5 4.125c0-.621.504-1.125 1.125-1.125h2.25C20.496 3 21 3.504 21 4.125v15.75c0 .621-.504 1.125-1.125 1.125h-2.25a1.125 1.125 0 01-1.125-1.125V4.125z" />
-          </svg>
-        </div>
+        <img src="/static/logo.png" alt="TipsKing" class="h-10 w-10 shrink-0 rounded-xl object-cover shadow-lg shadow-emerald-500/20 border border-amber-400/30" />
         <div class="min-w-0">
           <div class="flex items-center gap-1.5">
             <h1 class="text-base font-extrabold tracking-tight text-white sm:text-lg">TIPSKING</h1>
@@ -757,7 +755,19 @@
           body: JSON.stringify({ username, password })
         });
         state.token = res.token;
-        try { sessionStorage.setItem('tk_token', res.token); sessionStorage.setItem('tk_user_obj', JSON.stringify(res.user)); } catch (e) {}
+        try {
+          sessionStorage.setItem('tk_token', res.token);
+          sessionStorage.setItem('tk_user_obj', JSON.stringify(res.user));
+          if (el('rememberMe') && el('rememberMe').checked) {
+            localStorage.setItem('tk_remember', '1');
+            localStorage.setItem('tk_saved_user', username);
+            localStorage.setItem('tk_saved_pass', password);
+          } else {
+            localStorage.removeItem('tk_remember');
+            localStorage.removeItem('tk_saved_user');
+            localStorage.removeItem('tk_saved_pass');
+          }
+        } catch (e) {}
         el('loginError').classList.add('hidden');
         await applyUserSession(res.user);
       } catch (err) {
@@ -775,7 +785,16 @@
       try { sessionStorage.removeItem('tk_token'); sessionStorage.removeItem('tk_user_obj'); } catch (e) {}
       el('appShell').classList.add('hidden');
       el('loginScreen').classList.remove('hidden');
-      el('loginPass').value = '';
+      try {
+        if (localStorage.getItem('tk_remember') === '1') {
+          el('rememberMe').checked = true;
+          el('loginUser').value = localStorage.getItem('tk_saved_user') || '';
+          el('loginPass').value = localStorage.getItem('tk_saved_pass') || '';
+        } else {
+          el('rememberMe').checked = false;
+          el('loginPass').value = '';
+        }
+      } catch (e) { el('loginPass').value = ''; }
     });
 
     // File upload (Admin -> Server)
@@ -1410,6 +1429,13 @@
 
     // Init session
     (async () => {
+      try {
+        if (localStorage.getItem('tk_remember') === '1') {
+          if (el('rememberMe')) el('rememberMe').checked = true;
+          el('loginUser').value = localStorage.getItem('tk_saved_user') || '';
+          el('loginPass').value = localStorage.getItem('tk_saved_pass') || '';
+        }
+      } catch (e) {}
       try {
         const tok = sessionStorage.getItem('tk_token');
         const uStr = sessionStorage.getItem('tk_user_obj');
