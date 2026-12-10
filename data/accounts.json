@@ -1,0 +1,32 @@
+[
+  {
+    "username": "mamedov",
+    "password": "azer1907",
+    "role": "admin",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "",
+    "expiresAt": ""
+  },
+  {
+    "username": "Ayxan",
+    "password": "ayxan",
+    "role": "vip",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "",
+    "expiresAt": ""
+  }
+]
