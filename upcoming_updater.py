@@ -293,6 +293,24 @@ def scrape_upcoming():
 
         browser.close()
 
+    # Preserve earliest opening odds if OUTPUT_JSON already has matches from earlier today
+    prev_open = {}
+    if os.path.exists(OUTPUT_JSON):
+        try:
+            with open(OUTPUT_JSON, "r", encoding="utf-8") as pf:
+                old_data = json.load(pf)
+            for om in old_data.get("matches", []):
+                k = (om.get("date", ""), str(om.get("home", "")).lower(), str(om.get("away", "")).lower())
+                if om.get("open1") and om.get("openX") and om.get("open2"):
+                    prev_open[k] = (om["open1"], om["openX"], om["open2"])
+        except Exception:
+            pass
+
+    for m in matches:
+        k = (m.get("date", ""), str(m.get("home", "")).lower(), str(m.get("away", "")).lower())
+        if k in prev_open:
+            m["open1"], m["openX"], m["open2"] = prev_open[k]
+
     os.makedirs(os.path.dirname(OUTPUT_JSON) or ".", exist_ok=True)
     payload = {
         "date": f"{today_dt.strftime('%d.%m.%Y')} - {tomorrow_dt.strftime('%d.%m.%Y')}",

@@ -713,13 +713,13 @@ def api_scan_bulletin(user, accounts):
     b_payload = _fetch_upcoming_payload(force=False)
     b_matches = b_payload.get("matches", [])
     if not b_matches or not rows:
-        return jsonify({"signals": [], "scanned": len(b_matches)})
+        return jsonify({"signals": [], "bankoCoupon": [], "surpriseCoupon": [], "scanned": len(b_matches)})
 
     pool = _filter_rows_by_days(rows, mapping.get("date"), date_days)
     c1, c2, c3 = mapping.get("odd1"), mapping.get("odd2"), mapping.get("odd3")
     fthg, ftag = mapping.get("fthg"), mapping.get("ftag")
+    hthg, htag = mapping.get("hthg"), mapping.get("htag")
 
-    # Pre-extract numeric tuples for ultra-fast scanning
     indexed = []
     for r in pool:
         o1 = _norm_odd(r.get(c1)) if c1 else None
@@ -728,9 +728,16 @@ def api_scan_bulletin(user, accounts):
         sc = _get_goals(r, fthg, ftag)
         if o1 is None or o2 is None or o3 is None or sc is None:
             continue
-        indexed.append((o1, o2, o3, sc[0], sc[1]))
+        ht_sc = _get_goals(r, hthg, htag)
+        is_cb = False
+        if ht_sc:
+            ht_r = "1" if ht_sc[0] > ht_sc[1] else ("2" if ht_sc[0] < ht_sc[1] else "X")
+            ft_r = "1" if sc[0] > sc[1] else ("2" if sc[0] < sc[1] else "X")
+            is_cb = (ht_r == "1" and ft_r == "2") or (ht_r == "2" and ft_r == "1")
+        indexed.append((o1, o2, o3, sc[0], sc[1], is_cb))
 
     signals = []
+    surprise_picks = []
     for m in b_matches:
         q1 = _norm_odd(m.get("open1"))
         q2 = _norm_odd(m.get("openX"))
@@ -738,8 +745,8 @@ def api_scan_bulletin(user, accounts):
         if q1 is None or q2 is None or q3 is None:
             continue
 
-        tot = w1 = draw = w2 = over25 = under25 = btts_y = btts_n = 0
-        for o1, o2, o3, h, a in indexed:
+        tot = w1 = draw = w2 = over25 = under25 = btts_y = btts_n = cb_hits = 0
+        for o1, o2, o3, h, a, is_cb in indexed:
             if abs(o1 - q1) <= tol + 1e-6 and abs(o2 - q2) <= tol + 1e-6 and abs(o3 - q3) <= tol + 1e-6:
                 tot += 1
                 if h > a:
@@ -756,6 +763,8 @@ def api_scan_bulletin(user, accounts):
                     btts_y += 1
                 else:
                     btts_n += 1
+                if is_cb:
+                    cb_hits += 1
 
         if tot < min_samples:
             continue
@@ -772,25 +781,158 @@ def api_scan_bulletin(user, accounts):
         ]
         best_label, best_hits = max(candidates, key=lambda x: x[1])
         pct = (best_hits / tot) * 100.0
+        base_obj = {
+            "home": m.get("home", ""),
+            "away": m.get("away", ""),
+            "league": m.get("league", ""),
+            "day": m.get("day", "today"),
+            "dayLabel": m.get("dayLabel", ""),
+            "time": m.get("time", ""),
+            "open1": q1,
+            "openX": q2,
+            "open2": q3,
+        }
         if pct >= min_pct:
             signals.append({
-                "home": m.get("home", ""),
-                "away": m.get("away", ""),
-                "league": m.get("league", ""),
-                "day": m.get("day", "today"),
-                "dayLabel": m.get("dayLabel", ""),
-                "time": m.get("time", ""),
-                "open1": q1,
-                "openX": q2,
-                "open2": q3,
+                **base_obj,
                 "signal": best_label,
                 "hits": best_hits,
                 "total": tot,
                 "pct": round(pct, 1),
             })
 
+        cb_pct = (cb_hits / tot) * 100.0
+        if cb_hits >= 2 and cb_pct >= 10.0:
+            surprise_picks.append({
+                **base_obj,
+                "signal": "1/2 və ya 2/1 (Sürpriz)",
+                "hits": cb_hits,
+                "total": tot,
+                "pct": round(cb_pct, 1),
+            })
+        elif (w2 / tot) * 100.0 >= 50.0 and q3 >= 2.20:
+            surprise_picks.append({
+                **base_obj,
+                "signal": f"Səfər Sürprizi (2 @ {q3:.2f})",
+                "hits": w2,
+                "total": tot,
+                "pct": round((w2 / tot) * 100.0, 1),
+            })
+
     signals.sort(key=lambda x: (x["pct"], x["total"]), reverse=True)
-    return jsonify({"signals": signals[:25], "scanned": len(b_matches)})
+    surprise_picks.sort(key=lambda x: (x["pct"], x["hits"]), reverse=True)
+
+    banko_coupon = [s for s in signals if s["pct"] >= 78.0][:3]
+    if not banko_coupon:
+        banko_coupon = signals[:3]
+    surprise_coupon = surprise_picks[:3]
+
+    return jsonify({
+        "signals": signals[:25],
+        "bankoCoupon": banko_coupon,
+        "surpriseCoupon": surprise_coupon,
+        "scanned": len(b_matches),
+    })
+
+
+@app.route("/api/winrate", methods=["GET"])
+@auth_required(admin_only=False)
+def api_winrate(user, accounts):
+    tier = _resolve_tier(user, request.args.get("tier"))
+    ensure_tier_loaded(tier)
+    db = load_tier_db(tier)
+    rows = db.get("rows", [])
+    cols = db.get("columns", [])
+    mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else {})
+
+    d_col = mapping.get("date")
+    h_col, a_col = mapping.get("home"), mapping.get("away")
+    c1, c2, c3 = mapping.get("odd1"), mapping.get("odd2"), mapping.get("odd3")
+    fthg, ftag = mapping.get("fthg"), mapping.get("ftag")
+
+    if not rows or not c1 or not c2 or not c3 or not fthg:
+        return jsonify({"totalSignals": 0, "wonSignals": 0, "winRatePct": 0, "latestDate": "", "items": []})
+
+    dated_rows = []
+    for r in rows:
+        ts = _parse_date_ts(r.get(d_col)) if d_col else 0
+        o1 = _norm_odd(r.get(c1))
+        o2 = _norm_odd(r.get(c2))
+        o3 = _norm_odd(r.get(c3))
+        sc = _get_goals(r, fthg, ftag)
+        if o1 is None or o2 is None or o3 is None or sc is None:
+            continue
+        dated_rows.append((ts or 0, str(r.get(d_col, "") or ""), str(r.get(h_col, "") or ""), str(r.get(a_col, "") or ""), o1, o2, o3, sc[0], sc[1]))
+
+    if len(dated_rows) < 50:
+        return jsonify({"totalSignals": 0, "wonSignals": 0, "winRatePct": 0, "latestDate": "", "items": []})
+
+    dated_rows.sort(key=lambda x: x[0])
+    recent_slice = dated_rows[-40:]
+    history_slice = dated_rows[:-40]
+    latest_date = recent_slice[-1][1]
+
+    tol = 0.03
+    total_sig = 0
+    won_sig = 0
+    items = []
+
+    for _, dt, home, away, q1, q2, q3, rh, ra in reversed(recent_slice):
+        tot = w1 = draw = w2 = over25 = under25 = btts_y = btts_n = 0
+        for _, _, _, _, o1, o2, o3, h, a in history_slice:
+            if abs(o1 - q1) <= tol + 1e-6 and abs(o2 - q2) <= tol + 1e-6 and abs(o3 - q3) <= tol + 1e-6:
+                tot += 1
+                if h > a:
+                    w1 += 1
+                elif h == a:
+                    draw += 1
+                else:
+                    w2 += 1
+                if h + a > 2:
+                    over25 += 1
+                else:
+                    under25 += 1
+                if h > 0 and a > 0:
+                    btts_y += 1
+                else:
+                    btts_n += 1
+        if tot < 5:
+            continue
+        cands = [
+            ("Ev (1)", w1, rh > ra),
+            ("Səfər (2)", w2, ra > rh),
+            ("Üst 2.5", over25, (rh + ra) > 2),
+            ("Alt 2.5", under25, (rh + ra) <= 2),
+            ("KG Var", btts_y, (rh > 0 and ra > 0)),
+            ("KG Yox", btts_n, not (rh > 0 and ra > 0)),
+            ("1X", w1 + draw, rh >= ra),
+            ("X2", draw + w2, ra >= rh),
+        ]
+        lbl, hits, won = max(cands, key=lambda x: x[1])
+        pct = (hits / tot) * 100.0
+        if pct >= 75.0:
+            total_sig += 1
+            if won:
+                won_sig += 1
+            if len(items) < 12:
+                items.append({
+                    "date": dt,
+                    "home": home,
+                    "away": away,
+                    "score": f"{rh}-{ra}",
+                    "signal": lbl,
+                    "pct": round(pct, 1),
+                    "won": won,
+                })
+
+    wr = round((won_sig / total_sig) * 100.0, 1) if total_sig > 0 else 0.0
+    return jsonify({
+        "totalSignals": total_sig,
+        "wonSignals": won_sig,
+        "winRatePct": wr,
+        "latestDate": latest_date,
+        "items": items,
+    })
 
 
 @app.route("/api/export-xlsx", methods=["GET"])
