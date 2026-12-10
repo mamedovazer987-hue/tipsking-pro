@@ -59,7 +59,7 @@ def extract_b365_from_html(html):
 
         if not _LOGGED_B365_TR:
             _LOGGED_B365_TR = True
-            print("Sample B365 TR HTML:", str(tr)[:600])
+            print("Sample B365 ODDS TDs:", [str(c) for c in tr.select("td")[1:5]])
 
         opening = []
         current = []
@@ -67,9 +67,16 @@ def extract_b365_from_html(html):
         if not cells:
             cells = tr.select("[data-opening-odd], [data-odd]")
         for td in cells[:3]:
-            open_el = td if td.get("data-opening-odd") else td.select_one("[data-opening-odd]")
+            raw_open = None
+            for attr_name in ("data-opening-odd", "data-open-odd", "data-opening", "opening-odd"):
+                if td.get(attr_name):
+                    raw_open = td.get(attr_name)
+                    break
+                child = td.select_one(f"[{attr_name}]")
+                if child and child.get(attr_name):
+                    raw_open = child.get(attr_name)
+                    break
             cur_el = td if td.get("data-odd") else td.select_one("[data-odd]")
-            raw_open = open_el.get("data-opening-odd") if open_el else None
             raw_cur = (cur_el.get("data-odd") if cur_el else None) or td.get_text(" ", strip=True)
             if not raw_open:
                 for attr_el in [td] + td.select("[title], [data-original-title]"):
@@ -248,7 +255,14 @@ def discover_odds_endpoint(page, match_href, match_id):
     full_url = f"https://www.betexplorer.com{match_href}"
     try:
         page.goto(full_url, wait_until="domcontentloaded", timeout=35000)
-        page.wait_for_timeout(3000)
+        page.wait_for_timeout(2500)
+        try:
+            cell = page.locator("tr[data-bid='16'] td").nth(1)
+            if cell.is_visible(timeout=1500):
+                cell.hover()
+                page.wait_for_timeout(1200)
+        except Exception:
+            pass
     except Exception:
         pass
     page.remove_listener("response", on_response)
