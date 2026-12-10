@@ -33,6 +33,20 @@ SESSIONS = {}  # legacy in-memory fallback
 SECRET_KEY = os.environ.get("SECRET_KEY", "tipsking-pro-secret-key-2026").encode("utf-8")
 
 _TIER_CACHE = {}  # tier -> {"rows": ..., "columns": ..., "mapping": ...}
+_TIER_LOCK = threading.Lock()
+
+
+def _essential_columns(cols):
+    if len(cols) <= 18:
+        return list(cols)
+    mapping = auto_detect_mapping(cols)
+    keep = set(v for v in mapping.values() if v)
+    for c in cols:
+        low = str(c).strip().lower()
+        if any(k in low for k in ("date", "tarix", "div", "leag", "liqa", "home", "away", "ev", "qonaq", "fthg", "ftag", "hthg", "htag", "b365", "odd", "emsal", "əmsal")):
+            keep.add(c)
+    ordered = [c for c in cols if c in keep]
+    return ordered if len(ordered) >= 6 else list(cols[:18])
 
 
 def baku_now():
@@ -214,8 +228,13 @@ def parse_csv_bytes(raw):
     if not text:
         return [], []
     reader = csv.DictReader(io.StringIO(text))
-    rows = [dict(r) for r in reader if any(str(v).strip() for v in r.values())]
-    cols = list(reader.fieldnames or [])
+    raw_cols = list(reader.fieldnames or [])
+    cols = _essential_columns(raw_cols)
+    keep_set = set(cols)
+    rows = []
+    for r in reader:
+        if any(str(r.get(c, "")).strip() for c in cols):
+            rows.append({c: r.get(c, "") for c in cols if c in keep_set})
     return rows, cols
 
 
@@ -224,18 +243,20 @@ def parse_xlsx_bytes(raw):
     ws = wb.active
     it = ws.iter_rows(values_only=True)
     headers = [str(h).strip() if h is not None else "" for h in next(it, [])]
+    valid_headers = [h for h in headers if h]
+    cols = _essential_columns(valid_headers)
+    keep_idx = [(idx, h) for idx, h in enumerate(headers) if h in cols]
     rows = []
     for row in it:
         if not any(v is not None and str(v).strip() != "" for v in row):
             continue
         obj = {}
-        for idx, h in enumerate(headers):
-            if not h:
-                continue
+        for idx, h in keep_idx:
             val = row[idx] if idx < len(row) else ""
             obj[h] = "" if val is None else (val.strftime("%d/%m/%Y") if hasattr(val, "strftime") else val)
         rows.append(obj)
-    return rows, [h for h in headers if h]
+    wb.close()
+    return rows, cols
 
 
 def fetch_bytes_local_or_github(filename, prefer_github=False):
@@ -352,15 +373,18 @@ def sync_github_to_vip(force=False):
 
 
 def ensure_tier_loaded(tier):
-    if len(load_tier_db("vip").get("rows", [])) < 500:
-        sync_github_to_vip(force=True)
-    elif tier == "vip":
-        sync_github_to_vip(force=False)
-    if len(load_tier_db("simple").get("rows", [])) == 0:
-        for s_name in ("sade_baza.xlsx", "sade_baza.csv", "sade_baza.xlsx.xlsx", "sade_baza.xlsx.csv"):
-            _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
-            if s_added > 0:
-                break
+    with _TIER_LOCK:
+        if tier == "vip":
+            if len(load_tier_db("vip").get("rows", [])) < 500:
+                sync_github_to_vip(force=True)
+            else:
+                sync_github_to_vip(force=False)
+        elif tier == "simple":
+            if len(load_tier_db("simple").get("rows", [])) == 0:
+                for s_name in ("sade_baza.xlsx", "sade_baza.csv", "sade_baza.xlsx.xlsx", "sade_baza.xlsx.csv"):
+                    _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
+                    if s_added > 0:
+                        break
 
 
 def get_client_ip():
