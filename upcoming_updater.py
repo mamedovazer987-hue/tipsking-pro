@@ -39,7 +39,11 @@ def parse_proxy_config(raw):
     return cfg
 
 
+_LOGGED_B365_TR = False
+
+
 def extract_b365_from_html(html):
+    global _LOGGED_B365_TR
     if not html:
         return None
     soup = BeautifulSoup(html, "html.parser")
@@ -53,14 +57,29 @@ def extract_b365_from_html(html):
         if not is_b365:
             continue
 
+        if not _LOGGED_B365_TR:
+            _LOGGED_B365_TR = True
+            print("Sample B365 TR HTML:", str(tr)[:600])
+
         opening = []
         current = []
-        cells = tr.select("td[data-opening-odd], td[data-odd], td.table-main__detail-odds")
+        cells = tr.select("td.table-main__detail-odds, td[data-opening-odd], td[data-odd]")
         if not cells:
             cells = tr.select("[data-opening-odd], [data-odd]")
         for td in cells[:3]:
-            raw_open = td.get("data-opening-odd") or td.get("data-odd") or td.get_text(" ", strip=True)
-            raw_cur = td.get("data-odd") or td.get_text(" ", strip=True)
+            open_el = td if td.get("data-opening-odd") else td.select_one("[data-opening-odd]")
+            cur_el = td if td.get("data-odd") else td.select_one("[data-odd]")
+            raw_open = open_el.get("data-opening-odd") if open_el else None
+            raw_cur = (cur_el.get("data-odd") if cur_el else None) or td.get_text(" ", strip=True)
+            if not raw_open:
+                for attr_el in [td] + td.select("[title], [data-original-title]"):
+                    t_attr = attr_el.get("title") or attr_el.get("data-original-title") or ""
+                    m_op = re.search(r"(\d{1,2}\.\d{2})", t_attr)
+                    if m_op:
+                        raw_open = m_op.group(1)
+                        break
+            if not raw_open:
+                raw_open = raw_cur
             try:
                 opening.append(round(float(raw_open), 2))
             except (TypeError, ValueError):
@@ -248,8 +267,8 @@ def discover_odds_endpoint(page, match_href, match_id):
         first_res = extract_b365_from_html(page.content())
 
     print(f"Discovered odds endpoint: {template or 'DOM-only'}, sample XHRs={len(captured)}, first_b365={first_res is not None}")
-    if captured and not template:
-        print("Sample captured XHR URLs:", [u for u, _ in captured[:3]])
+    if captured:
+        print("Sample captured XHR URLs:", [u for u, _ in captured[:4]])
     return template, first_res
 
 

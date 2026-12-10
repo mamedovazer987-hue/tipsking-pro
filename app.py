@@ -1028,7 +1028,8 @@ def _fetch_upcoming_payload(force=False):
 
     payload = None
     try:
-        req = urllib.request.Request(GITHUB_UPCOMING_URL, headers={"User-Agent": "TipsKingPro/1.0"})
+        fetch_url = f"{GITHUB_UPCOMING_URL}?t={int(now)}" if force else GITHUB_UPCOMING_URL
+        req = urllib.request.Request(fetch_url, headers={"User-Agent": "TipsKingPro/1.0"})
         with urllib.request.urlopen(req, timeout=10) as resp:
             if resp.status == 200:
                 payload = json.loads(resp.read().decode("utf-8"))
