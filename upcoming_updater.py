@@ -10,7 +10,7 @@ from playwright.sync_api import sync_playwright
 
 OUTPUT_JSON = os.environ.get("OUTPUT_UPCOMING_JSON", "data/bugun_oyunlar.json")
 PROXY_URL = os.environ.get("PROXY_URL", "").strip()
-MAX_PER_DAY = int(os.environ.get("MAX_UPCOMING_PER_DAY", "350"))
+MAX_PER_DAY = int(os.environ.get("MAX_UPCOMING_PER_DAY", "750"))
 BAKU_TZ = timezone(timedelta(hours=4))
 UA = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -361,6 +361,168 @@ def fetch_url_via_browser(page, url):
     )
 
 
+def batch_fetch_urls_via_browser(page, urls):
+    return page.evaluate(
+        """async (urlList) => {
+            return await Promise.all(urlList.map(async (u) => {
+                try {
+                    const res = await fetch(u, {
+                        headers: { "X-Requested-With": "XMLHttpRequest" },
+                        credentials: "same-origin"
+                    });
+                    const text = await res.text();
+                    return { status: res.status, text };
+                } catch (e) {
+                    return { status: 0, text: String(e) };
+                }
+            }));
+        }""",
+        urls,
+    )
+
+
+def scrape_results_for_day(page, target_dt):
+    url = (
+        f"https://www.betexplorer.com/results/football/"
+        f"?year={target_dt.year}&month={target_dt.month:02d}&day={target_dt.day:02d}"
+    )
+    print(f"Fetching results ({target_dt.strftime('%d.%m.%Y')}): {url}")
+    html = fetch_page_html(page, url)
+    soup = BeautifulSoup(html, "html.parser")
+    results_by_id = {}
+    results_by_name = {}
+    for link in soup.find_all("a", href=True):
+        href = link["href"].split("#")[0].split("?")[0]
+        m = MATCH_HREF_RE.match(href)
+        if not m:
+            continue
+        match_id = m.group(4)
+        tr = link.find_parent("tr")
+        if not tr:
+            continue
+        row_txt = tr.get_text(" ", strip=True)
+        if any(flag in row_txt.upper() for flag in ("POSTP", "CANC", "ABAN", "AWA")):
+            continue
+        m_ft = re.search(r"\b(\d{1,2})\s*:\s*(\d{1,2})\b", row_txt)
+        if not m_ft:
+            continue
+        fthg, ftag = int(m_ft.group(1)), int(m_ft.group(2))
+        hthg, htag = "", ""
+        m_ht = re.search(r"\(\s*(\d{1,2})\s*:\s*(\d{1,2})", row_txt[m_ft.end():])
+        if m_ht:
+            hthg, htag = int(m_ht.group(1)), int(m_ht.group(2))
+        home, away = extract_teams_from_link(link, m.group(3))
+        rec = {
+            "fthg": fthg,
+            "ftag": ftag,
+            "hthg": hthg,
+            "htag": htag,
+            "date": target_dt.strftime("%d.%m.%Y"),
+        }
+        results_by_id[match_id] = rec
+        if home and away:
+            results_by_name[(target_dt.strftime("%d.%m.%Y"), home.lower(), away.lower())] = rec
+    print(f"Parsed {len(results_by_id)} finished scores for {target_dt.strftime('%d.%m.%Y')}.")
+    return results_by_id, results_by_name
+
+
+def append_finished_to_xlsx(finished_items, results_by_id, results_by_name):
+    if not finished_items or not results_by_id:
+        return 0
+    try:
+        import openpyxl
+    except ImportError:
+        print("openpyxl not installed; skipping yeni_oyunlar.xlsx append.")
+        return 0
+
+    xlsx_path = os.environ.get("OUTPUT_YENI_XLSX", "data/yeni_oyunlar.xlsx")
+    os.makedirs(os.path.dirname(xlsx_path) or ".", exist_ok=True)
+    default_cols = ["Date", "League", "HomeTeam", "AwayTeam", "FTHG", "FTAG", "HTHG", "HTAG", "B365H", "B365D", "B365A"]
+
+    if os.path.exists(xlsx_path):
+        wb = openpyxl.load_workbook(xlsx_path)
+        ws = wb.active
+        headers = [str(c.value).strip() if c.value is not None else "" for c in next(ws.iter_rows(min_row=1, max_row=1), [])]
+        if not any(headers):
+            headers = default_cols
+            ws.append(headers)
+    else:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        headers = default_cols
+        ws.append(headers)
+
+    col_idx = {h.lower(): i for i, h in enumerate(headers) if h}
+    d_i = col_idx.get("date", col_idx.get("tarix", 0))
+    h_i = col_idx.get("hometeam", col_idx.get("home", 2))
+    a_i = col_idx.get("awayteam", col_idx.get("away", 3))
+
+    seen = set()
+    for row in ws.iter_rows(min_row=2, values_only=True):
+        if not row:
+            continue
+        dv = str(row[d_i] or "").strip() if d_i < len(row) else ""
+        if hasattr(row[d_i], "strftime") if d_i < len(row) else False:
+            dv = row[d_i].strftime("%d/%m/%Y")
+        hv = str(row[h_i] or "").strip().lower() if h_i < len(row) else ""
+        av = str(row[a_i] or "").strip().lower() if a_i < len(row) else ""
+        if hv and av:
+            seen.add((dv.replace(".", "/"), hv, av))
+
+    added = 0
+    for item in finished_items:
+        mid = item.get("id", "")
+        dt_dot = item.get("date", "")
+        dt_slash = dt_dot.replace(".", "/")
+        home = str(item.get("home", "")).strip()
+        away = str(item.get("away", "")).strip()
+        if not home or not away:
+            continue
+        key = (dt_slash, home.lower(), away.lower())
+        if key in seen:
+            continue
+
+        sc = results_by_id.get(mid) or results_by_name.get((dt_dot, home.lower(), away.lower()))
+        if not sc:
+            continue
+
+        o1, ox, o2 = item.get("open1"), item.get("openX"), item.get("open2")
+        if not (o1 and ox and o2):
+            continue
+
+        row_map = {
+            "date": dt_slash,
+            "tarix": dt_slash,
+            "league": item.get("league", ""),
+            "liqa": item.get("league", ""),
+            "div": item.get("league", ""),
+            "hometeam": home,
+            "home": home,
+            "awayteam": away,
+            "away": away,
+            "fthg": sc["fthg"],
+            "ftag": sc["ftag"],
+            "hthg": sc["hthg"],
+            "htag": sc["htag"],
+            "b365h": o1,
+            "b365d": ox,
+            "b365a": o2,
+            "odd1": o1,
+            "odd2": ox,
+            "odd3": o2,
+        }
+        new_row = [row_map.get(h.lower(), "") for h in headers]
+        ws.append(new_row)
+        seen.add(key)
+        added += 1
+
+    if added > 0 or not os.path.exists(xlsx_path):
+        wb.save(xlsx_path)
+    wb.close()
+    print(f"Auto-added {added} finished matches with scores to {xlsx_path}")
+    return added
+
+
 def scrape_dropping_odds(page):
     drops = {}
     url = "https://www.betexplorer.com/football/dropping-odds/"
@@ -466,10 +628,10 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
             if not (c[4] == odds_template_box.get("first_id") and odds_template_box.get("first_res"))
         ]
         tmpl = odds_template_box.get("template")
-        for b_start in range(0, len(to_fetch), 6):
+        for b_start in range(0, len(to_fetch), 3):
             if api_blocked:
                 break
-            chunk = to_fetch[b_start:b_start + 6]
+            chunk = to_fetch[b_start:b_start + 3]
             urls = [
                 (tmpl.replace("{MID}", c[4]) if tmpl else f"/gres/ajax/matchodds.php?p=1&e={c[4]}&b=1x2")
                 for c in chunk
@@ -487,7 +649,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
                         api_blocked = True
                 elif r.get("status") == 200:
                     consec_429 = 0
-            time.sleep(0.25)
+            time.sleep(0.35)
 
     for kickoff, league, home, away, match_id, href, page_odds in capped:
         opening = None
