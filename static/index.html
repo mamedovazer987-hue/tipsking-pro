@@ -156,6 +156,7 @@
           <p id="bulletinMeta" class="text-[11px] text-slate-400">Başlamayan oyunlar yüklənir...</p>
         </div>
         <div class="flex items-center gap-1.5">
+          <button id="scanBulletinBtn" type="button" class="rounded-lg border border-amber-400/50 bg-amber-500/20 px-2.5 py-1.5 text-[11px] font-bold text-amber-300 active:scale-95 transition">⚡ Skan Et</button>
           <button id="refreshBulletinBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 active:scale-95 transition">Yenilə</button>
           <button id="toggleBulletinBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 active:scale-95 transition">Gizlət</button>
         </div>
@@ -168,6 +169,13 @@
         </div>
         <input id="bulletinFilter" type="text" placeholder="Komanda və ya liqa axtar..." class="mb-2 w-full rounded-xl border border-slate-700/80 bg-slate-900/90 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-400 focus:outline-none" />
         <div id="bulletinList" class="max-h-72 space-y-1.5 overflow-y-auto pr-1"></div>
+        <div id="bulletinSignalsBox" class="mt-3 hidden rounded-xl border border-amber-500/35 bg-slate-950/80 p-3">
+          <div class="mb-2 flex items-center justify-between">
+            <span class="text-xs font-extrabold text-amber-300">⚡ Günün Güclü Siqnalları (75%+)</span>
+            <button id="closeSignalsBtn" type="button" class="text-[11px] font-semibold text-slate-400">Bağla</button>
+          </div>
+          <div id="bulletinSignalsList" class="max-h-60 space-y-1.5 overflow-y-auto pr-1"></div>
+        </div>
       </div>
     </section>
 
@@ -364,6 +372,14 @@
             <option value="simple">Sadə Üzv (Sadə Baza)</option>
             <option value="vip">VIP Üzv (VIP Baza)</option>
           </select>
+          <input id="newAccExpiry" type="date" title="Bitiş tarixi (ixtiyari)" class="rounded-xl border border-slate-700 bg-slate-800 px-2.5 py-2 text-xs text-white" />
+        </div>
+        <div class="mb-2.5 flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] text-slate-400">Müddət:</span>
+          <button type="button" data-exp-days="0" class="exp-preset rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-300">Limitsiz</button>
+          <button type="button" data-exp-days="7" class="exp-preset rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">7 gün</button>
+          <button type="button" data-exp-days="30" class="exp-preset rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">1 ay</button>
+          <button type="button" data-exp-days="90" class="exp-preset rounded-md bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">3 ay</button>
         </div>
         <p class="mb-1.5 text-[11px] font-semibold text-slate-400">Sürpriz Bölməsi İcazələri:</p>
         <div class="mb-3 grid grid-cols-2 gap-1.5 text-[11px] text-slate-200">
@@ -381,7 +397,14 @@
 
       <!-- Existing Accounts List -->
       <div class="mb-4">
-        <p class="mb-2 text-xs font-bold uppercase tracking-wider text-slate-400">Mövcud Hesablar</p>
+        <div class="mb-2 flex items-center justify-between gap-2">
+          <p class="text-xs font-bold uppercase tracking-wider text-slate-400">Mövcud Hesablar</p>
+          <div class="flex items-center gap-1.5">
+            <button id="exportAccountsBtn" type="button" class="rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-cyan-300">Yedəklə (.json)</button>
+            <label for="importAccountsInput" class="cursor-pointer rounded-lg border border-slate-700 bg-slate-800 px-2 py-1 text-[10px] font-semibold text-emerald-300">Geri Yüklə</label>
+            <input id="importAccountsInput" type="file" accept=".json" class="hidden" />
+          </div>
+        </div>
         <div id="accountsList" class="space-y-2"></div>
       </div>
 
@@ -439,6 +462,7 @@
         vip: { rows: [], columns: [], mapping: null },
         simple: { rows: [], columns: [], mapping: null }
       },
+      rowCount: 0,
       rows: [],
       columns: [],
       mapping: {
@@ -663,8 +687,8 @@
     async function loadTierIntoView(tier) {
       state.activeTier = tier;
       try {
-        const res = await apiFetch(`/api/data?tier=${tier}`);
-        state.rows = res.rows || [];
+        const res = await apiFetch(`/api/meta?tier=${tier}`);
+        state.rowCount = res.count || 0;
         state.columns = res.columns || [];
         if (res.mapping) state.mapping = res.mapping;
         else if (state.columns.length) state.mapping = autoDetectMapping(state.columns);
@@ -679,8 +703,8 @@
       }
 
       const tierName = tier === 'vip' ? 'VIP Baza' : 'Sadə Baza';
-      el('datasetBadge').textContent = `Bazada ${state.rows.length.toLocaleString()} oyun var (${tierName})`;
-      el('fileStatusText').textContent = `${tierName}: ${state.rows.length.toLocaleString()} oyun aktivdir`;
+      el('datasetBadge').textContent = `Bazada ${state.rowCount.toLocaleString()} oyun var (${tierName})`;
+      el('fileStatusText').textContent = `${tierName}: ${state.rowCount.toLocaleString()} oyun aktivdir`;
 
       document.querySelectorAll('.tier-btn').forEach((b) => {
         b.className = b.dataset.tier === tier
@@ -690,10 +714,10 @@
 
       state.filtered = [];
       renderSurpriseList();
-      if (state.rows.length && (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim())) {
+      if (state.rowCount && (el('odd1Input').value.trim() || el('odd2Input').value.trim() || el('odd3Input').value.trim())) {
         runAnalysis();
-      } else if (state.rows.length) {
-        el('aiInsightText').textContent = `${state.rows.length.toLocaleString()} oyun hazırdır! Əmsal yazıb "Analiz Et" düyməsinə toxunun.`;
+      } else if (state.rowCount) {
+        el('aiInsightText').textContent = `${state.rowCount.toLocaleString()} oyun hazırdır! Əmsal yazıb "Analiz Et" düyməsinə toxunun.`;
         el('matchedCountPill').textContent = '0 oyun';
       } else {
         el('aiInsightText').textContent = `${tierName} hələ boşdur.`;
@@ -856,14 +880,22 @@
       }
     });
 
-    el('exportXlsxBtn').addEventListener('click', () => {
-      if (!state.rows.length || typeof XLSX === 'undefined') { showToast('Baza boşdur.'); return; }
-      const stdCols = ['Date', 'HomeTeam', 'AwayTeam', 'FTHG', 'FTAG', 'FTR', 'HTHG', 'HTAG', 'HTR', 'B365H', 'B365D', 'B365A'];
-      const hasStd = stdCols.every((c) => state.columns.includes(c));
-      const exportRows = hasStd ? state.rows.map((r) => Object.fromEntries(stdCols.map((c) => [c, r[c] ?? '']))) : state.rows;
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(exportRows), 'Oyunlar');
-      XLSX.writeFile(wb, `tipsking_${state.activeTier}.xlsx`);
+    el('exportXlsxBtn').addEventListener('click', async () => {
+      if (!state.rowCount) { showToast('Baza boşdur.'); return; }
+      try {
+        showToast('Excel hazırlanır...');
+        const resp = await fetch(`/api/export-xlsx?tier=${state.activeTier}`, {
+          headers: { Authorization: `Bearer ${state.token}` }
+        });
+        if (!resp.ok) throw new Error('Excel yüklənmədi');
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `tipsking_${state.activeTier}.xlsx`;
+        a.click();
+        URL.revokeObjectURL(url);
+      } catch (err) { showToast(err.message); }
     });
 
     el('resetDbBtn').addEventListener('click', async () => {
@@ -909,147 +941,99 @@
       });
     }
 
-    function renderSurpriseList() {
+    async function renderSurpriseList() {
       const box = el('surpriseList');
-      const rows = getDateFilteredRows();
-      const { odd1, odd2, odd3, fthg, ftag, hthg, htag } = state.mapping;
-      const oddCol = state.surpriseSide === '1' ? odd1 : (state.surpriseSide === 'X' ? odd2 : odd3);
-
-      if (!rows.length || !oddCol) {
-        box.innerHTML = '<p class="text-xs text-slate-400">Bu bölmə üçün baza və ya əmsal sütunu mövcud deyil.</p>';
+      if (!state.rowCount) {
+        box.innerHTML = '<p class="text-xs text-slate-400">Bu bölmə üçün baza mövcud deyil.</p>';
         return;
       }
-
-      const metric = el('surpriseMetric').value;
-      const groups = {};
-
-      for (const r of rows) {
-        const o = normalizeOdd(r[oddCol]);
-        const sc = getMatchGoals(r, fthg, ftag);
-        if (o === null || !sc) continue;
-        const key = o.toFixed(2);
-        if (!groups[key]) groups[key] = { total: 0, hits: 0 };
-        groups[key].total++;
-
-        const [h, a] = sc;
-        const htSc = getMatchGoals(r, hthg, htag);
-
-        if (metric === 'over25') {
-          if (h + a > 2) groups[key].hits++;
-        } else if (metric === 'btts') {
-          if (h > 0 && a > 0) groups[key].hits++;
-        } else if (metric === 'ht_gg') {
-          if (htSc && htSc[0] > 0 && htSc[1] > 0) groups[key].hits++;
-        } else if (metric === 'h2_gg') {
-          if (htSc && (h - htSc[0]) > 0 && (a - htSc[1]) > 0) groups[key].hits++;
-        } else if (metric === 'both_gg') {
-          if (htSc && htSc[0] > 0 && htSc[1] > 0 && (h - htSc[0]) > 0 && (a - htSc[1]) > 0) groups[key].hits++;
-        } else if (metric === 'comeback') {
-          if (htSc) {
-            const htRes = htSc[0] > htSc[1] ? '1' : (htSc[0] < htSc[1] ? '2' : 'X');
-            const ftRes = h > a ? '1' : (h < a ? '2' : 'X');
-            if ((htRes === '1' && ftRes === '2') || (htRes === '2' && ftRes === '1')) groups[key].hits++;
-          }
-        }
-      }
-
-      const ranked = Object.entries(groups)
-        .filter(([, v]) => v.total >= 5 && v.hits > 0)
-        .map(([odd, v]) => ({ odd, total: v.total, hits: v.hits, pct: (v.hits / v.total) * 100 }))
-        .sort((a, b) => b.pct - a.pct || b.hits - a.hits)
-        .slice(0, 15);
-
-      if (!ranked.length) {
-        box.innerHTML = '<p class="text-xs text-slate-400">Seçilən meyar üzrə kifayət qədər oyun tapılmadı.</p>';
-        return;
-      }
-
-      const sideLabel = state.surpriseSide === '1' ? 'Ev (1)' : (state.surpriseSide === 'X' ? 'X' : 'Dep (2)');
-      box.innerHTML = ranked.map((item) => `
-        <button type="button" data-pick-odd="${item.odd}" class="surprise-pick flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-left active:scale-[0.99] transition">
-          <div>
-            <span class="text-xs font-extrabold text-white">${sideLabel}: ${item.odd}</span>
-            <p class="text-[11px] text-slate-400">${item.hits} / ${item.total} oyun</p>
-          </div>
-          <span class="rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-300">${item.pct.toFixed(1)}%</span>
-        </button>
-      `).join('');
-
-      box.querySelectorAll('.surprise-pick').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          el('odd1Input').value = state.surpriseSide === '1' ? btn.dataset.pickOdd : '';
-          el('odd2Input').value = state.surpriseSide === 'X' ? btn.dataset.pickOdd : '';
-          el('odd3Input').value = state.surpriseSide === '2' ? btn.dataset.pickOdd : '';
-          document.querySelector('.tab-btn[data-tab="scores"]').click();
-          runAnalysis();
+      box.innerHTML = '<p class="text-xs text-slate-400">Hesablanır...</p>';
+      try {
+        const res = await apiFetch('/api/surprise', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tier: state.activeTier,
+            side: state.surpriseSide,
+            metric: el('surpriseMetric').value,
+            dateDays: state.dateDays
+          })
         });
-      });
+        const ranked = res.items || [];
+        if (!ranked.length) {
+          box.innerHTML = '<p class="text-xs text-slate-400">Seçilən meyar üzrə kifayət qədər oyun tapılmadı.</p>';
+          return;
+        }
+        const sideLabel = state.surpriseSide === '1' ? 'Ev (1)' : (state.surpriseSide === 'X' ? 'X' : 'Dep (2)');
+        box.innerHTML = ranked.map((item) => `
+          <button type="button" data-pick-odd="${item.odd}" class="surprise-pick flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-left active:scale-[0.99] transition">
+            <div>
+              <span class="text-xs font-extrabold text-white">${sideLabel}: ${item.odd}</span>
+              <p class="text-[11px] text-slate-400">${item.hits} / ${item.total} oyun</p>
+            </div>
+            <span class="rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-300">${item.pct.toFixed(1)}%</span>
+          </button>
+        `).join('');
+
+        box.querySelectorAll('.surprise-pick').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            el('odd1Input').value = state.surpriseSide === '1' ? btn.dataset.pickOdd : '';
+            el('odd2Input').value = state.surpriseSide === 'X' ? btn.dataset.pickOdd : '';
+            el('odd3Input').value = state.surpriseSide === '2' ? btn.dataset.pickOdd : '';
+            document.querySelector('.tab-btn[data-tab="scores"]').click();
+            runAnalysis();
+          });
+        });
+      } catch (err) {
+        box.innerHTML = `<p class="text-xs text-rose-400">${err.message}</p>`;
+      }
     }
 
-    function runAnalysis() {
+    async function runAnalysis() {
       const q1 = normalizeOdd(el('odd1Input').value);
       const q2 = normalizeOdd(el('odd2Input').value);
       const q3 = normalizeOdd(el('odd3Input').value);
       if (q1 === null && q2 === null && q3 === null) { showToast('Ən azı bir əmsal yazın.'); return; }
 
-      const { odd1, odd2, odd3 } = state.mapping;
-      const tol = state.tolerance;
-      const basePool = getDateFilteredRows();
-      const matches = basePool.filter((r) => {
-        if (q1 !== null && odd1) { const v = normalizeOdd(r[odd1]); if (v === null || Math.abs(v - q1) > tol + 1e-6) return false; }
-        if (q2 !== null && odd2) { const v = normalizeOdd(r[odd2]); if (v === null || Math.abs(v - q2) > tol + 1e-6) return false; }
-        if (q3 !== null && odd3) { const v = normalizeOdd(r[odd3]); if (v === null || Math.abs(v - q3) > tol + 1e-6) return false; }
-        return true;
-      });
-
-      state.filtered = matches;
       state.displayLimit = 50;
-      renderResults(matches, q1, q2, q3);
+      const clubQuery = (el('clubFilterInput') ? el('clubFilterInput').value : '').trim();
+      try {
+        el('aiInsightText').textContent = 'Analiz edilir...';
+        const res = await apiFetch('/api/analyze', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tier: state.activeTier,
+            odd1: q1,
+            odd2: q2,
+            odd3: q3,
+            tolerance: state.tolerance,
+            dateDays: state.dateDays,
+            clubQuery,
+            limit: Math.max(state.displayLimit, 150)
+          })
+        });
+        state.filtered = res.matches || [];
+        state.filteredClubTotal = res.filteredClubTotal || state.filtered.length;
+        renderServerResults(res, q1, q2, q3);
+      } catch (err) {
+        showToast(err.message);
+      }
     }
 
-    function renderResults(matches, q1, q2, q3) {
-      const total = matches.length;
+    function renderServerResults(res, q1, q2, q3) {
+      const total = res.total || 0;
+      const parsed = res.parsed || 0;
       el('matchedCountPill').textContent = `${total.toLocaleString()} oyun`;
 
-      const { fthg, ftag, hthg, htag } = state.mapping;
-      const ftCounts = {}, htCounts = {};
-      const htFtKeys = ['1/1', '1/X', '1/2', 'X/1', 'X/X', 'X/2', '2/1', '2/X', '2/2'];
-      const htFtCounts = Object.fromEntries(htFtKeys.map((k) => [k, 0]));
-      let htFtParsed = 0, w1 = 0, draw = 0, w2 = 0, over25 = 0, btts = 0, parsed = 0;
-      const outcomeCode = (h, a) => (h > a ? '1' : (h === a ? 'X' : '2'));
-
-      matches.forEach((r) => {
-        const sc = getMatchGoals(r, fthg, ftag);
-        const ftStr = sc ? `${sc[0]}-${sc[1]}` : (fthg ? formatScore(r[fthg]) : '-');
-        ftCounts[ftStr] = (ftCounts[ftStr] || 0) + 1;
-
-        const htSc = getMatchGoals(r, hthg, htag);
-        if (htSc) {
-          const htStr = `${htSc[0]}-${htSc[1]}`;
-          htCounts[htStr] = (htCounts[htStr] || 0) + 1;
-        }
-
-        if (sc) {
-          parsed++;
-          const [h, a] = sc;
-          if (h > a) w1++; else if (h === a) draw++; else w2++;
-          if (h + a > 2) over25++;
-          if (h > 0 && a > 0) btts++;
-          if (htSc) {
-            const key = `${outcomeCode(htSc[0], htSc[1])}/${outcomeCode(h, a)}`;
-            if (htFtCounts[key] !== undefined) { htFtCounts[key]++; htFtParsed++; }
-          }
-        }
-      });
-
       const pct = (n) => (parsed > 0 ? `${((n / parsed) * 100).toFixed(1)}%` : '0%');
-      el('kpiHome').textContent = pct(w1);
-      el('kpiDraw').textContent = pct(draw);
-      el('kpiAway').textContent = pct(w2);
-      el('kpiOver').textContent = pct(over25);
-      el('kpiBtts').textContent = pct(btts);
+      el('kpiHome').textContent = pct(res.w1 || 0);
+      el('kpiDraw').textContent = pct(res.draw || 0);
+      el('kpiAway').textContent = pct(res.w2 || 0);
+      el('kpiOver').textContent = pct(res.over25 || 0);
+      el('kpiBtts').textContent = pct(res.btts || 0);
 
-      const sortedFt = Object.entries(ftCounts).sort((a, b) => b[1] - a[1]);
+      const sortedFt = res.sortedFt || [];
       if (total === 0) {
         el('aiInsightText').textContent = 'Bu əmsala uyğun oyun tapılmadı. Toleransı (±0.03) artırıb yoxlaya bilərsiniz.';
         el('scoresList').innerHTML = '<p class="text-xs text-slate-400">Nəticə yoxdur.</p>';
@@ -1068,17 +1052,20 @@
       const tolNote = state.tolerance > 0 ? ` (±${state.tolerance.toFixed(2)})` : '';
       const oddLabel = oddParts.length ? `${oddParts.join(' / ')}${tolNote} əmsalında` : 'Seçilən əmsallarda';
 
-      const topScore = sortedFt[0];
+      const topScore = sortedFt[0] || ['-', 0];
       const topPct = ((topScore[1] / total) * 100).toFixed(1);
+      const w1 = res.w1 || 0, draw = res.draw || 0, w2 = res.w2 || 0;
       const dominant = w1 >= draw && w1 >= w2 ? 'Ev qələbəsi (1)' : (draw >= w2 ? 'Heç-heçə (X)' : 'Qonaq qələbəsi (2)');
+      const htFtCounts = res.htFtCounts || {};
+      const htFtParsed = res.htFtParsed || 0;
       const topHtFt = Object.entries(htFtCounts).sort((a, b) => b[1] - a[1])[0];
       const htFtText = htFtParsed > 0 && topHtFt
-        ? ` Ən çox HT/FT: <strong class="text-cyan-400">${topHtFt[0]}</strong> (${((topHtFt[1] / htFtParsed) * 100).toFixed(1)}%), 1/2: <strong>${htFtCounts['1/2']}</strong>, 2/1: <strong>${htFtCounts['2/1']}</strong>.`
+        ? ` Ən çox HT/FT: <strong class="text-cyan-400">${topHtFt[0]}</strong> (${((topHtFt[1] / htFtParsed) * 100).toFixed(1)}%), 1/2: <strong>${htFtCounts['1/2'] || 0}</strong>, 2/1: <strong>${htFtCounts['2/1'] || 0}</strong>.`
         : '';
 
-      el('aiInsightText').innerHTML = `${oddLabel} cəmi <strong>${total}</strong> oyun tapıldı. Ən çox hesab <strong class="text-emerald-400">${topScore[0]}</strong> (${topScore[1]} dəfə, ${topPct}%). Tendensiya: <strong>${dominant}</strong>, Üst 2.5: <strong>${pct(over25)}</strong>.${htFtText}`;
+      el('aiInsightText').innerHTML = `${oddLabel} cəmi <strong>${total}</strong> oyun tapıldı. Ən çox hesab <strong class="text-emerald-400">${topScore[0]}</strong> (${topScore[1]} dəfə, ${topPct}%). Tendensiya: <strong>${dominant}</strong>, Üst 2.5: <strong>${pct(res.over25 || 0)}</strong>.${htFtText}`;
 
-      el('scoresList').innerHTML = sortedFt.slice(0, 25).map(([score, cnt], idx) => {
+      el('scoresList').innerHTML = sortedFt.map(([score, cnt], idx) => {
         const p = ((cnt / total) * 100).toFixed(1);
         const barColor = idx === 0 ? 'bg-emerald-400' : (idx < 3 ? 'bg-cyan-400' : 'bg-slate-500');
         return `
@@ -1093,8 +1080,9 @@
           </div>`;
       }).join('');
 
+      const htFtKeys = ['1/1', '1/X', '1/2', 'X/1', 'X/X', 'X/2', '2/1', '2/X', '2/2'];
       el('htFtGrid').innerHTML = htFtKeys.map((key) => {
-        const cnt = htFtCounts[key];
+        const cnt = htFtCounts[key] || 0;
         const p = htFtParsed > 0 ? ((cnt / htFtParsed) * 100).toFixed(1) : '0.0';
         const isSurp = key === '1/2' || key === '2/1';
         return `
@@ -1105,9 +1093,9 @@
           </div>`;
       }).join('');
 
-      const sortedHt = Object.entries(htCounts).sort((a, b) => b[1] - a[1]);
+      const sortedHt = res.sortedHt || [];
       el('htList').innerHTML = sortedHt.length
-        ? sortedHt.slice(0, 12).map(([score, cnt]) => `
+        ? sortedHt.map(([score, cnt]) => `
             <div class="flex items-center justify-between rounded-xl bg-slate-900/70 px-3 py-2 text-xs">
               <span class="font-bold text-slate-100">İlk hissə: ${score}</span>
               <span class="text-emerald-400 font-semibold">${cnt} oyun (${((cnt / total) * 100).toFixed(1)}%)</span>
@@ -1137,18 +1125,13 @@
 
     function renderMatchesList() {
       const q = el('clubFilterInput').value.trim().toLowerCase();
-      const { date, home, away, hthg, htag, fthg, ftag, odd1, odd2, odd3 } = state.mapping;
-      let list = state.filtered;
-      if (q) list = list.filter((r) => `${home ? r[home] : ''} ${away ? r[away] : ''}`.toLowerCase().includes(q));
+      let list = state.filtered || [];
+      if (q) list = list.filter((r) => `${r.home || ''} ${r.away || ''}`.toLowerCase().includes(q));
       const slice = list.slice(0, state.displayLimit);
       el('matchesList').innerHTML = slice.map((r) => {
-        const clubs = home && away ? `${r[home]} - ${r[away]}` : (home ? r[home] : 'Oyun');
-        const dt = date && r[date] ? `${r[date]} • ` : '';
-        const htSc = getMatchGoals(r, hthg, htag);
-        const ftSc = getMatchGoals(r, fthg, ftag);
-        const htVal = htSc ? `${htSc[0]}-${htSc[1]}` : '-';
-        const ftVal = ftSc ? `${ftSc[0]}-${ftSc[1]}` : '-';
-        const oddsArr = [odd1 ? r[odd1] : null, odd2 ? r[odd2] : null, odd3 ? r[odd3] : null].filter((v) => v !== null && v !== '');
+        const clubs = r.home && r.away ? `${r.home} - ${r.away}` : (r.home || 'Oyun');
+        const dt = r.date ? `${r.date} • ` : '';
+        const oddsArr = [r.o1, r.o2, r.o3].filter((v) => v !== null && v !== undefined && v !== '');
         return `
           <div class="flex items-center justify-between gap-2 rounded-xl border border-slate-800/90 bg-slate-900/70 px-3 py-2.5">
             <div class="min-w-0 flex-1">
@@ -1156,8 +1139,8 @@
               <p class="mt-0.5 text-[11px] text-slate-400">${dt}Əmsal: ${oddsArr.join(' / ')}</p>
             </div>
             <div class="flex shrink-0 items-center gap-1.5">
-              <div class="rounded-lg bg-slate-800/90 px-2 py-1 text-center"><p class="text-[9px] font-semibold uppercase text-slate-400">İH</p><p class="text-xs font-bold text-slate-200">${htVal}</p></div>
-              <div class="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-center"><p class="text-[9px] font-semibold uppercase text-emerald-300">Yekun</p><p class="text-xs font-extrabold text-emerald-400">${ftVal}</p></div>
+              <div class="rounded-lg bg-slate-800/90 px-2 py-1 text-center"><p class="text-[9px] font-semibold uppercase text-slate-400">İH</p><p class="text-xs font-bold text-slate-200">${r.ht || '-'}</p></div>
+              <div class="rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-2.5 py-1 text-center"><p class="text-[9px] font-semibold uppercase text-emerald-300">Yekun</p><p class="text-xs font-extrabold text-emerald-400">${r.ft || '-'}</p></div>
             </div>
           </div>`;
       }).join('') || '<p class="text-xs text-slate-400">Uyğun oyun tapılmadı.</p>';
@@ -1165,15 +1148,22 @@
     }
 
     // Admin Panel logic (Server API)
+    let serverToday = '';
     async function renderAccountsList() {
       try {
         const res = await apiFetch('/api/accounts');
         state.accounts = res.accounts || [];
+        serverToday = res.today || '';
       } catch (e) {}
       const box = el('accountsList');
       box.innerHTML = state.accounts.map((acc) => {
         const isAdm = acc.role === 'admin';
         const roleTag = isAdm ? 'ADMIN' : (acc.role === 'vip' ? 'VIP Üzv' : 'Sadə Üzv');
+        const exp = acc.expiresAt || '';
+        const isExpired = exp && serverToday && serverToday > exp;
+        const expBadge = isAdm ? '' : (exp
+          ? `<span class="ml-1.5 rounded-full px-2 py-0.5 text-[10px] font-bold ${isExpired ? 'bg-rose-500/20 text-rose-300' : 'bg-emerald-500/15 text-emerald-300'}">${isExpired ? 'Bitib: ' : 'Bitir: '}${exp}</span>`
+          : '<span class="ml-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-slate-400">Limitsiz</span>');
         const permChips = isAdm ? '' : ALL_PERMS.map((p) => {
           const active = (acc.perms || []).includes(p);
           const shortName = p === 'comeback' ? '1/2-2/1' : (p === 'ht_gg' ? '1H GG' : (p === 'h2_gg' ? '2H GG' : (p === 'both_gg' ? 'HT+2H' : (p === 'over25' ? 'Üst2.5' : 'FT GG'))));
@@ -1181,14 +1171,15 @@
         }).join('');
         return `
           <div class="rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-            <div class="flex items-center justify-between">
-              <div>
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
                 <span class="text-xs font-extrabold text-white">${acc.username}</span>
                 <span class="ml-1.5 rounded-full bg-slate-800 px-2 py-0.5 text-[10px] font-semibold text-amber-300">${roleTag}</span>
+                ${expBadge}
                 <span class="ml-1 text-[10px] text-slate-500">(${acc.password})</span>
                 ${isAdm ? '' : `<p class="mt-0.5 text-[10px] text-slate-400">IP: ${acc.boundIp || 'Hələ bağlanmayıb'}</p>`}
               </div>
-              ${isAdm ? '' : `<div class="flex items-center gap-2">${acc.boundIp ? `<button type="button" data-reset-ip="${acc.username}" class="reset-ip text-[10px] font-bold text-cyan-400">IP Sıfırla</button>` : ''}<button type="button" data-del="${acc.username}" class="del-acc text-[11px] font-bold text-rose-400">Sil</button></div>`}
+              ${isAdm ? '' : `<div class="flex shrink-0 items-center gap-2"><button type="button" data-add30="${acc.username}" class="add30-acc text-[10px] font-bold text-emerald-400">+30g</button>${acc.boundIp ? `<button type="button" data-reset-ip="${acc.username}" class="reset-ip text-[10px] font-bold text-cyan-400">IP Sıfırla</button>` : ''}<button type="button" data-del="${acc.username}" class="del-acc text-[11px] font-bold text-rose-400">Sil</button></div>`}
             </div>
             ${isAdm ? '' : `<div class="mt-2 flex flex-wrap gap-1">${permChips}</div>`}
           </div>`;
@@ -1205,6 +1196,18 @@
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ perms })
           });
           await renderAccountsList();
+        });
+      });
+
+      box.querySelectorAll('.add30-acc').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const d = new Date(Date.now() + 30 * 86400000);
+          const iso = d.toISOString().slice(0, 10);
+          await apiFetch(`/api/accounts/${encodeURIComponent(btn.dataset.add30)}/expiry`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ expiresAt: iso })
+          });
+          await renderAccountsList();
+          showToast(`Bitiş tarixi ${iso} olaraq yeniləndi`);
         });
       });
 
@@ -1225,6 +1228,43 @@
       });
     }
 
+    document.querySelectorAll('.exp-preset').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const days = parseInt(btn.dataset.expDays, 10);
+        if (!days) { el('newAccExpiry').value = ''; return; }
+        const d = new Date(Date.now() + days * 86400000);
+        el('newAccExpiry').value = d.toISOString().slice(0, 10);
+      });
+    });
+
+    el('exportAccountsBtn').addEventListener('click', async () => {
+      try {
+        const resp = await fetch('/api/accounts/export', { headers: { Authorization: `Bearer ${state.token}` } });
+        if (!resp.ok) throw new Error('Yedəkləmə alınmadı');
+        const blob = await resp.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'tipsking_accounts_backup.json';
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('Hesablar yedəkləndi!');
+      } catch (err) { showToast(err.message); }
+    });
+
+    el('importAccountsInput').addEventListener('change', async (e) => {
+      const file = (e.target.files || [])[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        const res = await apiFetch('/api/accounts/import', { method: 'POST', body: fd });
+        await renderAccountsList();
+        showToast(`${res.restored || 0} hesab bərpa edildi!`);
+      } catch (err) { showToast(err.message); }
+    });
+
     el('openAdminBtn').addEventListener('click', async () => {
       await renderAccountsList();
       el('adminModal').classList.remove('hidden');
@@ -1239,14 +1279,16 @@
       const username = el('newAccUser').value.trim();
       const password = el('newAccPass').value.trim();
       const role = el('newAccRole').value;
+      const expiresAt = el('newAccExpiry').value || '';
       const perms = Array.from(document.querySelectorAll('.new-perm:checked')).map((c) => c.value);
       try {
         await apiFetch('/api/accounts', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ username, password, role, perms })
+          body: JSON.stringify({ username, password, role, perms, expiresAt })
         });
         el('newAccUser').value = '';
         el('newAccPass').value = '';
+        el('newAccExpiry').value = '';
         await renderAccountsList();
         showToast(`${username} hesabı yaradıldı!`);
       } catch (err) { showToast(err.message); }
@@ -1345,6 +1387,64 @@
 
     el('bulletinFilter').addEventListener('input', renderBulletin);
     el('refreshBulletinBtn').addEventListener('click', () => loadBulletin(true));
+    el('closeSignalsBtn').addEventListener('click', () => {
+      el('bulletinSignalsBox').classList.add('hidden');
+    });
+
+    el('scanBulletinBtn').addEventListener('click', async () => {
+      const box = el('bulletinSignalsBox');
+      const list = el('bulletinSignalsList');
+      box.classList.remove('hidden');
+      list.innerHTML = '<p class="py-2 text-center text-xs text-amber-300">Bülten bazada skan edilir...</p>';
+      try {
+        const res = await apiFetch('/api/scan-bulletin', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            tier: state.activeTier,
+            tolerance: state.tolerance > 0 ? state.tolerance : 0.03,
+            dateDays: state.dateDays,
+            minSamples: 5,
+            minPct: 75
+          })
+        });
+        const sigs = res.signals || [];
+        if (!sigs.length) {
+          list.innerHTML = '<p class="py-2 text-center text-xs text-slate-400">75%+ güclü siqnal tapılmadı (toleransı artırıb yoxlaya bilərsiniz).</p>';
+          return;
+        }
+        list.innerHTML = sigs.map((s, idx) => `
+          <button type="button" data-sidx="${idx}" class="sig-item w-full rounded-xl border border-amber-500/25 bg-slate-900/90 px-3 py-2 text-left active:scale-[0.99] transition">
+            <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+              <span class="truncate font-semibold text-amber-300">${s.league || 'Futbol'}</span>
+              <span class="shrink-0 font-mono">${s.day === 'tomorrow' ? 'Sabah' : 'Bu gün'} ${s.time || ''}</span>
+            </div>
+            <div class="mt-0.5 flex items-center justify-between gap-2">
+              <span class="truncate text-xs font-bold text-white">${s.home} - ${s.away}</span>
+              <span class="shrink-0 rounded-md bg-emerald-500/20 px-2 py-0.5 text-[11px] font-extrabold text-emerald-300">${s.pct}% ${s.signal} (${s.hits}/${s.total})</span>
+            </div>
+          </button>
+        `).join('');
+        list.querySelectorAll('.sig-item').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const s = sigs[Number(btn.dataset.sidx)];
+            if (!s) return;
+            el('odd1Input').value = Number(s.open1).toFixed(2);
+            el('odd2Input').value = Number(s.openX).toFixed(2);
+            el('odd3Input').value = Number(s.open2).toFixed(2);
+            el('selectedMatchTitle').textContent = `${s.home} - ${s.away} (${s.league || ''})`;
+            el('selectedMatchOdds').textContent = `1: ${Number(s.open1).toFixed(2)} | X: ${Number(s.openX).toFixed(2)} | 2: ${Number(s.open2).toFixed(2)}`;
+            el('selectedMatchBanner').classList.remove('hidden');
+            runAnalysis();
+            const activePanel = document.querySelector('.tab-panel:not(.hidden)') || el('aiInsightCard');
+            activePanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        });
+      } catch (err) {
+        list.innerHTML = `<p class="py-2 text-center text-xs text-rose-400">${err.message}</p>`;
+      }
+    });
+
     el('toggleBulletinBtn').addEventListener('click', () => {
       const body = el('bulletinBody');
       const hidden = body.classList.toggle('hidden');
