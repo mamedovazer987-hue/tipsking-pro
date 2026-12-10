@@ -458,56 +458,60 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
     b365_count = 0
     logged_sample = False
 
-    for kickoff, league, home, away, match_id, href, page_odds in candidates:
-        if len(day_matches) >= MAX_PER_DAY:
-            break
+    capped = candidates[:MAX_PER_DAY]
+    batch_results = {}
+    if not api_blocked:
+        to_fetch = [
+            c for c in capped
+            if not (c[4] == odds_template_box.get("first_id") and odds_template_box.get("first_res"))
+        ]
+        tmpl = odds_template_box.get("template")
+        for b_start in range(0, len(to_fetch), 6):
+            if api_blocked:
+                break
+            chunk = to_fetch[b_start:b_start + 6]
+            urls = [
+                (tmpl.replace("{MID}", c[4]) if tmpl else f"/gres/ajax/matchodds.php?p=1&e={c[4]}&b=1x2")
+                for c in chunk
+            ]
+            try:
+                resps = batch_fetch_urls_via_browser(page, urls)
+            except Exception:
+                resps = [{"status": 0, "text": ""} for _ in chunk]
+            for c, r in zip(chunk, resps):
+                batch_results[c[4]] = r
+                if r.get("status") == 429:
+                    consec_429 += 1
+                    if consec_429 >= 5:
+                        print("BetExplorer odds endpoint returned 429; using page 1X2 odds for remaining.")
+                        api_blocked = True
+                elif r.get("status") == 200:
+                    consec_429 = 0
+            time.sleep(0.25)
 
+    for kickoff, league, home, away, match_id, href, page_odds in capped:
         opening = None
         current = None
         is_b365 = False
-
         oids = []
         if match_id == odds_template_box.get("first_id") and odds_template_box.get("first_res"):
             opening, current, oids = odds_template_box["first_res"]
             is_b365 = True
             b365_count += 1
-        elif not api_blocked:
-            endpoints = []
-            if odds_template_box.get("template"):
-                endpoints.append(odds_template_box["template"].replace("{MID}", match_id))
-            else:
-                endpoints.append(f"/gres/ajax/matchodds.php?p=1&e={match_id}&b=1x2")
-
-            for ep in endpoints:
-                try:
-                    r = fetch_url_via_browser(page, ep)
-                    if r.get("status") == 200:
-                        consec_429 = 0
-                        res = extract_b365_from_payload(r.get("text", ""))
-                        if res:
-                            opening, current, oids = res
-                            is_b365 = True
-                            b365_count += 1
-                            break
-                        if not logged_sample:
-                            logged_sample = True
-                            print(f"Sample odds endpoint ({home}-{away}, time={kickoff!r}): status=200, b365=False")
-                    elif r.get("status") == 429:
-                        consec_429 += 1
-                        if consec_429 >= 3:
-                            print("BetExplorer odds endpoint returned 429 x3; using page 1X2 odds.")
-                            api_blocked = True
-                        else:
-                            time.sleep(1.5)
-                    else:
-                        if not logged_sample:
-                            logged_sample = True
-                            print(f"Sample odds endpoint ({home}-{away}, time={kickoff!r}): status={r.get('status')} url={ep}")
-                except Exception as exc:
-                    if not logged_sample:
-                        logged_sample = True
-                        print(f"Sample odds endpoint error: {exc}")
-            time.sleep(0.3)
+        elif match_id in batch_results:
+            r = batch_results[match_id]
+            if r.get("status") == 200:
+                res = extract_b365_from_payload(r.get("text", ""))
+                if res:
+                    opening, current, oids = res
+                    is_b365 = True
+                    b365_count += 1
+                elif not logged_sample:
+                    logged_sample = True
+                    print(f"Sample odds endpoint ({home}-{away}, time={kickoff!r}): status=200, b365=False")
+            elif not logged_sample:
+                logged_sample = True
+                print(f"Sample odds endpoint ({home}-{away}, time={kickoff!r}): status={r.get('status')}")
 
         if is_b365 and oids and odds_template_box.get("arch_template"):
             arch_tmpl = odds_template_box["arch_template"]
@@ -595,6 +599,16 @@ def scrape_upcoming():
         matches.extend(scrape_day(page, today_dt, "today", "Bu gün", seen_ids, odds_template_box, drops_map))
         matches.extend(scrape_day(page, tomorrow_dt, "tomorrow", "Sabah", seen_ids, odds_template_box, drops_map))
 
+        res_by_id = {}
+        res_by_name = {}
+        for r_dt in (now_baku - timedelta(days=1), now_baku):
+            try:
+                r_id, r_nm = scrape_results_for_day(page, r_dt)
+                res_by_id.update(r_id)
+                res_by_name.update(r_nm)
+            except Exception as exc:
+                print(f"Results scrape error: {exc}")
+
         browser.close()
 
     now_ts = int(now_baku.timestamp())
@@ -668,6 +682,7 @@ def scrape_upcoming():
     with open(OUTPUT_JSON, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False)
     print(f"Saved {len(active_matches)} active + {len(finished_list)} finished matches to {OUTPUT_JSON}")
+    append_finished_to_xlsx(finished_list + active_matches, res_by_id, res_by_name)
 
 
 if __name__ == "__main__":
