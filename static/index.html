@@ -9,6 +9,8 @@
   <title>TipsKing Pro — Futbol Əmsal Analizi</title>
   <link rel="icon" type="image/png" href="/static/logo.png" />
   <link rel="apple-touch-icon" href="/static/apple-touch-icon.png" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <meta name="theme-color" content="#070b14" />
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
@@ -256,6 +258,13 @@
           <button type="button" data-days="180" class="date-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Son 6 ay</button>
         </div>
       </div>
+      <div id="recentOddsWrap" class="mt-2.5 hidden border-t border-slate-800/80 pt-2">
+        <div class="flex items-center justify-between mb-1">
+          <span class="text-[10px] font-semibold uppercase tracking-wider text-slate-400">Son axtarışlar:</span>
+          <button id="clearRecentBtn" type="button" class="text-[10px] text-slate-500">Təmizlə</button>
+        </div>
+        <div id="recentOddsList" class="flex flex-wrap gap-1.5"></div>
+      </div>
     </section>
 
     <!-- AI Insight Card -->
@@ -269,7 +278,10 @@
         <div class="min-w-0 flex-1">
           <div class="flex items-center justify-between">
             <h2 class="text-xs font-bold uppercase tracking-wider text-emerald-400">AI Analiz Xülasəsi</h2>
-            <span id="matchedCountPill" class="rounded-full bg-slate-900/80 px-2.5 py-0.5 text-xs font-bold text-white">0 oyun</span>
+            <div class="flex items-center gap-1.5">
+              <span id="confidenceBadge" class="hidden rounded-full px-2 py-0.5 text-[10px] font-bold"></span>
+              <span id="matchedCountPill" class="rounded-full bg-slate-900/80 px-2.5 py-0.5 text-xs font-bold text-white">0 oyun</span>
+            </div>
           </div>
           <p id="aiInsightText" class="mt-1.5 text-sm leading-relaxed text-slate-200">
             Əmsal daxil edib "Analiz Et" düyməsinə toxunun.
@@ -300,6 +312,13 @@
         <p class="text-[10px] font-semibold uppercase text-slate-400">Qol / Qol</p>
         <p id="kpiBtts" class="mt-0.5 text-base font-extrabold text-pink-400">0%</p>
       </div>
+    </section>
+    <section class="mb-4 grid grid-cols-5 gap-1.5">
+      <div class="glass-card rounded-xl p-1.5 text-center"><p class="text-[9px] font-semibold text-slate-400">1X</p><p id="kpi1X" class="text-xs font-extrabold text-emerald-300">0%</p></div>
+      <div class="glass-card rounded-xl p-1.5 text-center"><p class="text-[9px] font-semibold text-slate-400">X2</p><p id="kpiX2" class="text-xs font-extrabold text-cyan-300">0%</p></div>
+      <div class="glass-card rounded-xl p-1.5 text-center"><p class="text-[9px] font-semibold text-slate-400">Üst 1.5</p><p id="kpiOver15" class="text-xs font-extrabold text-amber-300">0%</p></div>
+      <div class="glass-card rounded-xl p-1.5 text-center"><p class="text-[9px] font-semibold text-slate-400">Üst 3.5</p><p id="kpiOver35" class="text-xs font-extrabold text-rose-300">0%</p></div>
+      <div class="glass-card rounded-xl p-1.5 text-center"><p class="text-[9px] font-semibold text-slate-400">Orta Qol</p><p id="kpiAvgGoals" class="text-xs font-extrabold text-white">0.00</p></div>
     </section>
 
     <!-- Navigation Tabs -->
@@ -1014,12 +1033,54 @@
       }
     }
 
+    function loadRecentOddSearches() {
+      try {
+        return JSON.parse(localStorage.getItem('tk_recent_odds') || '[]');
+      } catch (e) { return []; }
+    }
+
+    function renderRecentOddSearches() {
+      const wrap = el('recentOddsWrap');
+      const list = el('recentOddsList');
+      const items = loadRecentOddSearches();
+      if (!items.length) { wrap.classList.add('hidden'); return; }
+      wrap.classList.remove('hidden');
+      list.innerHTML = items.map((it, idx) => {
+        const lbl = [it.q1, it.q2, it.q3].map((v) => (v !== null ? Number(v).toFixed(2) : '-')).join(' / ');
+        return `<button type="button" data-ridx="${idx}" class="recent-odd-btn rounded-lg border border-slate-700 bg-slate-800/80 px-2 py-1 text-[10px] font-mono font-bold text-slate-200 active:scale-95 transition">${lbl}</button>`;
+      }).join('');
+      list.querySelectorAll('.recent-odd-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const it = items[Number(btn.dataset.ridx)];
+          if (!it) return;
+          el('odd1Input').value = it.q1 !== null ? Number(it.q1).toFixed(2) : '';
+          el('odd2Input').value = it.q2 !== null ? Number(it.q2).toFixed(2) : '';
+          el('odd3Input').value = it.q3 !== null ? Number(it.q3).toFixed(2) : '';
+          runAnalysis();
+        });
+      });
+    }
+
+    function saveRecentOddSearch(q1, q2, q3) {
+      const items = loadRecentOddSearches().filter((x) => !(x.q1 === q1 && x.q2 === q2 && x.q3 === q3));
+      items.unshift({ q1, q2, q3 });
+      try { localStorage.setItem('tk_recent_odds', JSON.stringify(items.slice(0, 5))); } catch (e) {}
+      renderRecentOddSearches();
+    }
+
+    el('clearRecentBtn').addEventListener('click', () => {
+      try { localStorage.removeItem('tk_recent_odds'); } catch (e) {}
+      renderRecentOddSearches();
+    });
+    renderRecentOddSearches();
+
     async function runAnalysis() {
       const q1 = normalizeOdd(el('odd1Input').value);
       const q2 = normalizeOdd(el('odd2Input').value);
       const q3 = normalizeOdd(el('odd3Input').value);
       if (q1 === null && q2 === null && q3 === null) { showToast('Ən azı bir əmsal yazın.'); return; }
 
+      saveRecentOddSearch(q1, q2, q3);
       state.displayLimit = 50;
       const clubQuery = (el('clubFilterInput') ? el('clubFilterInput').value : '').trim();
       try {
@@ -1057,6 +1118,25 @@
       el('kpiAway').textContent = pct(res.w2 || 0);
       el('kpiOver').textContent = pct(res.over25 || 0);
       el('kpiBtts').textContent = pct(res.btts || 0);
+      el('kpi1X').textContent = pct((res.w1 || 0) + (res.draw || 0));
+      el('kpiX2').textContent = pct((res.draw || 0) + (res.w2 || 0));
+      el('kpiOver15').textContent = pct(res.over15 || 0);
+      el('kpiOver35').textContent = pct(res.over35 || 0);
+      el('kpiAvgGoals').textContent = (res.avgGoals !== undefined ? Number(res.avgGoals).toFixed(2) : '0.00');
+
+      const cb = el('confidenceBadge');
+      if (total === 0) {
+        cb.classList.add('hidden');
+      } else if (total < 5) {
+        cb.className = 'rounded-full bg-rose-500/20 px-2 py-0.5 text-[10px] font-bold text-rose-300';
+        cb.textContent = '⚠️ Az nümunə (<5)';
+      } else if (total < 25) {
+        cb.className = 'rounded-full bg-sky-500/20 px-2 py-0.5 text-[10px] font-bold text-sky-300';
+        cb.textContent = 'ℹ️ Orta baza';
+      } else {
+        cb.className = 'rounded-full bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-300';
+        cb.textContent = '✅ Güclü baza';
+      }
 
       const sortedFt = res.sortedFt || [];
       if (total === 0) {
@@ -1204,7 +1284,7 @@
                 <span class="ml-1 text-[10px] text-slate-500">(${acc.password})</span>
                 ${isAdm ? '' : `<p class="mt-0.5 text-[10px] text-slate-400">IP: ${acc.boundIp || 'Hələ bağlanmayıb'}</p>`}
               </div>
-              ${isAdm ? '' : `<div class="flex shrink-0 items-center gap-2"><button type="button" data-add30="${acc.username}" class="add30-acc text-[10px] font-bold text-emerald-400">+30g</button>${acc.boundIp ? `<button type="button" data-reset-ip="${acc.username}" class="reset-ip text-[10px] font-bold text-cyan-400">IP Sıfırla</button>` : ''}<button type="button" data-del="${acc.username}" class="del-acc text-[11px] font-bold text-rose-400">Sil</button></div>`}
+              ${isAdm ? '' : `<div class="flex shrink-0 flex-wrap items-center gap-2"><button type="button" data-role-user="${acc.username}" data-next-role="${acc.role === 'vip' ? 'simple' : 'vip'}" class="toggle-role text-[10px] font-bold text-amber-300">${acc.role === 'vip' ? '→Sadə' : '→VIP'}</button><button type="button" data-pass-user="${acc.username}" class="edit-pass text-[10px] font-bold text-purple-300">Şifrə</button><button type="button" data-add30="${acc.username}" class="add30-acc text-[10px] font-bold text-emerald-400">+30g</button>${acc.boundIp ? `<button type="button" data-reset-ip="${acc.username}" class="reset-ip text-[10px] font-bold text-cyan-400">IP</button>` : ''}<button type="button" data-del="${acc.username}" class="del-acc text-[11px] font-bold text-rose-400">Sil</button></div>`}
             </div>
             ${isAdm ? '' : `<div class="mt-2 flex flex-wrap gap-1">${permChips}</div>`}
           </div>`;
@@ -1221,6 +1301,30 @@
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ perms })
           });
           await renderAccountsList();
+        });
+      });
+
+      box.querySelectorAll('.toggle-role').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          await apiFetch(`/api/accounts/${encodeURIComponent(btn.dataset.roleUser)}/role`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ role: btn.dataset.nextRole })
+          });
+          await renderAccountsList();
+          showToast('Hesab növü dəyişdirildi');
+        });
+      });
+
+      box.querySelectorAll('.edit-pass').forEach((btn) => {
+        btn.addEventListener('click', async () => {
+          const np = prompt(`${btn.dataset.passUser} üçün yeni şifrə yazın:`);
+          if (!np || !np.trim()) return;
+          await apiFetch(`/api/accounts/${encodeURIComponent(btn.dataset.passUser)}/password`, {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: np.trim() })
+          });
+          await renderAccountsList();
+          showToast('Şifrə yeniləndi');
         });
       });
 
