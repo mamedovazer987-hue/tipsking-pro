@@ -142,6 +142,32 @@ def extract_teams_from_link(link, slug):
     return "", ""
 
 
+def extract_time_from_row(link):
+    tr = link.find_parent("tr")
+    nodes = [tr] if tr else []
+    node = link
+    for _ in range(4):
+        if not node or not node.parent:
+            break
+        node = node.parent
+        if node not in nodes:
+            nodes.append(node)
+
+    for container in nodes:
+        if not container:
+            continue
+        for sel in (".table-main__time", "[class*='time']", "time"):
+            el = container.select_one(sel)
+            if el:
+                m_t = re.search(r"\b([01]?\d|2[0-3]):[0-5]\d\b", el.get_text(" ", strip=True))
+                if m_t:
+                    return m_t.group(0)
+        m_t = re.search(r"\b([01]?\d|2[0-3]):[0-5]\d\b", container.get_text(" ", strip=True))
+        if m_t:
+            return m_t.group(0)
+    return ""
+
+
 def extract_odds_from_row(link):
     # Walk up up to 4 parent levels to find the match row container holding 3 odds
     node = link
@@ -224,12 +250,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
             continue
 
         league = f"{country.replace('-', ' ').title()}: {league_slug.replace('-', ' ').title()}"
-        kickoff = ""
-        container = link.find_parent(["tr", "li", "div"])
-        if container:
-            m_time = re.search(r"\b(\d{1,2}:\d{2})\b", container.get_text(" ", strip=True))
-            if m_time:
-                kickoff = m_time.group(1)
+        kickoff = extract_time_from_row(link)
 
         page_odds = extract_odds_from_row(link)
         candidates.append((kickoff, league, home, away, match_id, page_odds))
@@ -263,7 +284,7 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids):
                         b365_count += 1
                     if not logged_sample:
                         logged_sample = True
-                        print(f"Sample /match-odds/ ({home}-{away}): status=200, b365={is_b365}, open={opening}, cur={current}")
+                        print(f"Sample /match-odds/ ({home}-{away}, time={kickoff!r}): status=200, b365={is_b365}, open={opening}, cur={current}")
                         if not is_b365:
                             print("Sample odds HTML snippet:", str(data.get("odds", ""))[:300])
                 elif r.get("status") == 429:
@@ -333,7 +354,7 @@ def scrape_upcoming():
         if proxy_cfg:
             launch_kwargs["proxy"] = proxy_cfg
         browser = p.chromium.launch(**launch_kwargs)
-        context = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900})
+        context = browser.new_context(user_agent=UA, viewport={"width": 1366, "height": 900}, timezone_id="Asia/Baku")
         page = context.new_page()
         page.route("**/*", lambda route: route.abort() if route.request.resource_type in ("image", "media", "font", "stylesheet") else route.continue_())
 
