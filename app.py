@@ -429,6 +429,11 @@ def index():
     return send_from_directory("static", "index.html")
 
 
+@app.route("/health")
+def health():
+    return jsonify({"status": "ok", "ts": int(time.time())})
+
+
 @app.route("/api/login", methods=["POST"])
 def api_login():
     data = request.get_json(silent=True) or {}
@@ -554,7 +559,7 @@ def api_analyze(user, accounts):
     ht_ft_keys = ["1/1", "1/X", "1/2", "X/1", "X/X", "X/2", "2/1", "2/X", "2/2"]
     ht_ft_counts = {k: 0 for k in ht_ft_keys}
     ht_ft_parsed = 0
-    w1 = draw = w2 = over25 = btts = parsed = 0
+    w1 = draw = w2 = over15 = over25 = over35 = btts = parsed = total_goals = 0
 
     def oc(h, a):
         return "1" if h > a else ("X" if h == a else "2")
@@ -578,8 +583,14 @@ def api_analyze(user, accounts):
                 draw += 1
             else:
                 w2 += 1
-            if h + a > 2:
+            g_sum = h + a
+            total_goals += g_sum
+            if g_sum > 1:
+                over15 += 1
+            if g_sum > 2:
                 over25 += 1
+            if g_sum > 3:
+                over35 += 1
             if h > 0 and a > 0:
                 btts += 1
             if ht_sc:
@@ -620,7 +631,10 @@ def api_analyze(user, accounts):
         "w1": w1,
         "draw": draw,
         "w2": w2,
+        "over15": over15,
         "over25": over25,
+        "over35": over35,
+        "avgGoals": round(total_goals / parsed, 2) if parsed > 0 else 0,
         "btts": btts,
         "sortedFt": sorted_ft,
         "sortedHt": sorted_ht,
@@ -1110,6 +1124,36 @@ def api_update_perms(user, accounts, username):
     if not acc:
         return jsonify({"error": "Tapılmadı"}), 404
     acc["perms"] = data.get("perms", [])
+    save_accounts(accounts)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/accounts/<username>/role", methods=["POST"])
+@auth_required(admin_only=True)
+def api_update_role(user, accounts, username):
+    data = request.get_json(silent=True) or {}
+    new_role = data.get("role", "")
+    if new_role not in ("simple", "vip"):
+        return jsonify({"error": "Yanlış rol"}), 400
+    acc = next((a for a in accounts if a["username"] == username), None)
+    if not acc or acc.get("role") == "admin":
+        return jsonify({"error": "Tapılmadı"}), 404
+    acc["role"] = new_role
+    save_accounts(accounts)
+    return jsonify({"ok": True})
+
+
+@app.route("/api/accounts/<username>/password", methods=["POST"])
+@auth_required(admin_only=True)
+def api_update_password(user, accounts, username):
+    data = request.get_json(silent=True) or {}
+    new_pass = str(data.get("password", "")).strip()
+    if not new_pass:
+        return jsonify({"error": "Şifrə boş ola bilməz"}), 400
+    acc = next((a for a in accounts if a["username"] == username), None)
+    if not acc:
+        return jsonify({"error": "Tapılmadı"}), 404
+    acc["password"] = new_pass
     save_accounts(accounts)
     return jsonify({"ok": True})
 
