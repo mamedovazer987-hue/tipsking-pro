@@ -172,7 +172,7 @@ def sync_github_to_vip(force=False):
 
     total_added = 0
     current_vip = load_tier_db("vip").get("rows", [])
-    if force or len(current_vip) == 0:
+    if force or len(current_vip) < 500:
         for base_name in ("baza.xlsx", "baza.csv"):
             _, added = _merge_raw_file_into_tier("vip", base_name, prefer_github=False)
             total_added += added
@@ -336,11 +336,11 @@ def api_get_data(user, accounts):
     elif tier not in ("vip", "simple"):
         tier = "vip"
 
-    if len(load_tier_db("vip").get("rows", [])) == 0:
+    if len(load_tier_db("vip").get("rows", [])) < 500:
         sync_github_to_vip(force=True)
     elif tier == "vip":
         sync_github_to_vip(force=False)
-    if tier == "simple" and len(load_tier_db("simple").get("rows", [])) == 0:
+    if len(load_tier_db("simple").get("rows", [])) == 0:
         for s_name in ("sade_baza.xlsx", "sade_baza.csv"):
             _, s_added = _merge_raw_file_into_tier("simple", s_name, prefer_github=False)
             if s_added > 0:
