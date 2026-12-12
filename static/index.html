@@ -120,6 +120,7 @@
         <div class="flex items-center gap-1 rounded-lg bg-slate-900/90 p-0.5 border border-slate-800">
           <button type="button" id="tierVipBtn" data-tier="vip" class="tier-btn rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300">VIP (0)</button>
           <button type="button" id="tierSimpleBtn" data-tier="simple" class="tier-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Sadə (0)</button>
+          <button type="button" id="tierTestBtn" data-tier="test" class="tier-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">🧪 Test (0)</button>
         </div>
       </div>
       <div class="flex flex-wrap items-center gap-1.5">
@@ -708,13 +709,16 @@
 
         const vipCnt = res.counts?.vip || 0;
         const simCnt = res.counts?.simple || 0;
-        el('tierVipBtn').textContent = `VIP (${vipCnt.toLocaleString()})`;
-        el('tierSimpleBtn').textContent = `Sadə (${simCnt.toLocaleString()})`;
+        const testCnt = res.counts?.test || 0;
+        if (vipCnt || tier !== 'test') el('tierVipBtn').textContent = `VIP (${vipCnt.toLocaleString()})`;
+        if (simCnt || tier !== 'test') el('tierSimpleBtn').textContent = `Sadə (${simCnt.toLocaleString()})`;
+        el('tierTestBtn').textContent = `🧪 Test (${testCnt.toLocaleString()})`;
       } catch (err) {
         showToast(err.message);
       }
 
-      const tierName = tier === 'vip' ? 'VIP Baza' : 'Sadə Baza';
+      const tierName = tier === 'vip' ? 'VIP Baza' : (tier === 'test' ? '🧪 Test Baza (2020–2026)' : 'Sadə Baza');
+      el('syncGithubBtn').textContent = tier === 'test' ? 'GitHub → Test' : 'GitHub → VIP';
       el('datasetBadge').textContent = `Bazada ${state.rowCount.toLocaleString()} oyun var (${tierName})`;
       el('fileStatusText').textContent = `${tierName}: ${state.rowCount.toLocaleString()} oyun aktivdir`;
 
@@ -865,10 +869,16 @@
     el('syncGithubBtn').addEventListener('click', async () => {
       el('loadingBar').classList.remove('hidden');
       try {
-        const res = await apiFetch('/api/sync-github', { method: 'POST' });
+        const targetTier = state.activeTier === 'test' ? 'test' : 'vip';
+        const res = await apiFetch('/api/sync-github', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ tier: targetTier }),
+        });
         el('loadingBar').classList.add('hidden');
-        if (state.activeTier === 'vip') await loadTierIntoView('vip');
-        showToast(`GitHub → VIP: +${(res.added || 0).toLocaleString()} yeni oyun (Cəmi: ${(res.count || 0).toLocaleString()})`);
+        await loadTierIntoView(targetTier);
+        const label = targetTier === 'test' ? 'GitHub → Test' : 'GitHub → VIP';
+        showToast(`${label}: ${(res.count || 0).toLocaleString()} oyun yükləndi`);
       } catch (err) {
         el('loadingBar').classList.add('hidden');
         showToast(err.message);
