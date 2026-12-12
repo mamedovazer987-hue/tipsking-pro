@@ -457,17 +457,77 @@ def append_finished_to_xlsx(finished_items, results_by_id, results_by_name):
     h_i = col_idx.get("hometeam", col_idx.get("home", 2))
     a_i = col_idx.get("awayteam", col_idx.get("away", 3))
 
+    fthg_i = col_idx.get("fthg")
+    ftag_i = col_idx.get("ftag")
+    hthg_i = col_idx.get("hthg")
+    htag_i = col_idx.get("htag")
+    o1_i = col_idx.get("b365h", col_idx.get("odd1"))
+    ox_i = col_idx.get("b365d", col_idx.get("odd2"))
+    o2_i = col_idx.get("b365a", col_idx.get("odd3"))
+
+    existing_rows = list(ws.iter_rows(min_row=2, values_only=True))
+    cleaned_rows = []
     seen = set()
-    for row in ws.iter_rows(min_row=2, values_only=True):
+    cleaned_count = 0
+
+    for row in existing_rows:
         if not row:
             continue
-        dv = str(row[d_i] or "").strip() if d_i < len(row) else ""
-        if hasattr(row[d_i], "strftime") if d_i < len(row) else False:
-            dv = row[d_i].strftime("%d/%m/%Y")
-        hv = str(row[h_i] or "").strip().lower() if h_i < len(row) else ""
-        av = str(row[a_i] or "").strip().lower() if a_i < len(row) else ""
-        if hv and av:
-            seen.add((dv.replace(".", "/"), hv, av))
+        row_l = list(row)
+        dv = str(row_l[d_i] or "").strip() if d_i < len(row_l) else ""
+        if hasattr(row_l[d_i], "strftime") if d_i < len(row_l) else False:
+            dv = row_l[d_i].strftime("%d/%m/%Y")
+        dv = dv.replace(".", "/")
+        if d_i < len(row_l):
+            row_l[d_i] = dv
+        hv = str(row_l[h_i] or "").strip().lower() if h_i < len(row_l) else ""
+        av = str(row_l[a_i] or "").strip().lower() if a_i < len(row_l) else ""
+        if not hv or not av:
+            cleaned_count += 1
+            continue
+        key = (dv, hv, av)
+        if key in seen:
+            cleaned_count += 1
+            continue
+        # Validate odds and scores
+        bad_row = False
+        for oi in (o1_i, ox_i, o2_i):
+            if oi is not None and oi < len(row_l):
+                try:
+                    ov = float(row_l[oi])
+                    if not (1.01 <= ov <= 99.99):
+                        bad_row = True
+                        break
+                except (TypeError, ValueError):
+                    bad_row = True
+                    break
+        if bad_row:
+            cleaned_count += 1
+            continue
+        if (
+            fthg_i is not None and ftag_i is not None
+            and fthg_i < len(row_l) and ftag_i < len(row_l)
+            and hthg_i is not None and htag_i is not None
+            and hthg_i < len(row_l) and htag_i < len(row_l)
+        ):
+            try:
+                fh = int(row_l[fthg_i]); fa = int(row_l[ftag_i])
+                if row_l[hthg_i] not in ("", None) and row_l[htag_i] not in ("", None):
+                    hh = int(row_l[hthg_i]); ha = int(row_l[htag_i])
+                    if hh < 0 or ha < 0 or hh > fh or ha > fa:
+                        row_l[hthg_i] = ""
+                        row_l[htag_i] = ""
+                        cleaned_count += 1
+            except (TypeError, ValueError):
+                pass
+        seen.add(key)
+        cleaned_rows.append(row_l)
+
+    if cleaned_count > 0:
+        ws.delete_rows(2, ws.max_row)
+        for cr in cleaned_rows:
+            ws.append(cr)
+        print(f"Self-heal: cleaned {cleaned_count} duplicate/invalid rows in {xlsx_path}")
 
     added = 0
     for item in finished_items:
@@ -485,9 +545,15 @@ def append_finished_to_xlsx(finished_items, results_by_id, results_by_name):
         sc = results_by_id.get(mid) or results_by_name.get((dt_dot, home.lower(), away.lower()))
         if not sc:
             continue
+        if sc["hthg"] != "" and sc["htag"] != "":
+            if int(sc["hthg"]) > int(sc["fthg"]) or int(sc["htag"]) > int(sc["ftag"]):
+                sc["hthg"], sc["htag"] = "", ""
 
         o1, ox, o2 = item.get("open1"), item.get("openX"), item.get("open2")
-        if not (o1 and ox and o2):
+        try:
+            if not (1.01 <= float(o1) <= 99.99 and 1.01 <= float(ox) <= 99.99 and 1.01 <= float(o2) <= 99.99):
+                continue
+        except (TypeError, ValueError):
             continue
 
         row_map = {
@@ -516,7 +582,7 @@ def append_finished_to_xlsx(finished_items, results_by_id, results_by_name):
         seen.add(key)
         added += 1
 
-    if added > 0 or not os.path.exists(xlsx_path):
+    if added > 0 or cleaned_count > 0 or not os.path.exists(xlsx_path):
         wb.save(xlsx_path)
     wb.close()
     print(f"Auto-added {added} finished matches with scores to {xlsx_path}")
@@ -598,15 +664,17 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
 
     if candidates and odds_template_box["template"] is None and not odds_template_box["probed"]:
         odds_template_box["probed"] = True
-        _, _, _, _, first_id, first_href, _ = candidates[0]
-        # Prefer a match that actually has Bet365 archive odds
-        probe_id, probe_href = first_id, first_href
-        tmpl, arch_tmpl, first_res = discover_odds_endpoint(page, probe_href, probe_id)
-        odds_template_box["template"] = tmpl
-        odds_template_box["arch_template"] = arch_tmpl
-        odds_template_box["first_id"] = probe_id
-        odds_template_box["first_res"] = first_res
-        # Return to listing page so same-origin relative fetch works cleanly
+        for _, _, _, _, probe_id, probe_href, _ in candidates[:5]:
+            tmpl, arch_tmpl, first_res = discover_odds_endpoint(page, probe_href, probe_id)
+            if tmpl and not odds_template_box["template"]:
+                odds_template_box["template"] = tmpl
+            if arch_tmpl and not odds_template_box["arch_template"]:
+                odds_template_box["arch_template"] = arch_tmpl
+            if first_res and not odds_template_box["first_res"]:
+                odds_template_box["first_id"] = probe_id
+                odds_template_box["first_res"] = first_res
+            if odds_template_box["template"] and odds_template_box["arch_template"]:
+                break
         try:
             page.goto(url, wait_until="domcontentloaded", timeout=35000)
             page.wait_for_timeout(1000)
@@ -650,6 +718,25 @@ def scrape_day(page, target_dt, day_key, day_label, seen_ids, odds_template_box,
                 elif r.get("status") == 200:
                     consec_429 = 0
             time.sleep(0.35)
+
+        failed_retry = [c for c in to_fetch if batch_results.get(c[4], {}).get("status") != 200]
+        if failed_retry and not api_blocked:
+            print(f"Self-heal: retrying {len(failed_retry)} failed odds requests...")
+            time.sleep(2.5)
+            for b_start in range(0, len(failed_retry), 3):
+                chunk = failed_retry[b_start:b_start + 3]
+                urls = [
+                    (tmpl.replace("{MID}", c[4]) if tmpl else f"/gres/ajax/matchodds.php?p=1&e={c[4]}&b=1x2")
+                    for c in chunk
+                ]
+                try:
+                    resps = batch_fetch_urls_via_browser(page, urls)
+                    for c, r in zip(chunk, resps):
+                        if r.get("status") == 200:
+                            batch_results[c[4]] = r
+                except Exception:
+                    pass
+                time.sleep(0.4)
 
     for kickoff, league, home, away, match_id, href, page_odds in capped:
         opening = None
@@ -841,8 +928,11 @@ def scrape_upcoming():
         "matches": active_matches,
         "finished": finished_list,
     }
-    with open(OUTPUT_JSON, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
+    if len(active_matches) == 0 and len(finished_list) == 0 and (old_matches or old_finished):
+        print("Self-heal guard: empty scrape detected; keeping previous JSON intact.")
+    else:
+        with open(OUTPUT_JSON, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
     print(f"Saved {len(active_matches)} active + {len(finished_list)} finished matches to {OUTPUT_JSON}")
     append_finished_to_xlsx(finished_list + active_matches, res_by_id, res_by_name)
 
