@@ -215,6 +215,7 @@ GITHUB_RAW_BASE = os.environ.get(
 )
 GITHUB_XLSX_URL = os.environ.get("GITHUB_XLSX_URL", f"{GITHUB_RAW_BASE}/yeni_oyunlar.xlsx")
 _LAST_GITHUB_SYNC = 0
+_LAST_TEST_SYNC = 0
 
 
 def parse_csv_bytes(raw):
@@ -372,8 +373,36 @@ def sync_github_to_vip(force=False):
     return total, total_added
 
 
+def sync_github_to_test(force=False):
+    global _LAST_TEST_SYNC
+    now = time.time()
+    cached = _TIER_CACHE.get("test")
+    if not force and cached and cached.get("rows") and (now - _LAST_TEST_SYNC) < 300:
+        return len(cached["rows"]), 0
+    _LAST_TEST_SYNC = now
+    raw = fetch_bytes_local_or_github("betexplorer_2020_2026.csv", prefer_github=True)
+    if not raw:
+        return len((cached or {}).get("rows", [])), 0
+    rows, cols = parse_csv_bytes(raw)
+    if not rows:
+        return 0, 0
+    # Free vip/simple from RAM while admin inspects test DB to stay within 512 MB
+    _TIER_CACHE.pop("vip", None)
+    _TIER_CACHE.pop("simple", None)
+    _TIER_CACHE["test"] = {
+        "rows": rows,
+        "columns": cols,
+        "mapping": auto_detect_mapping(cols),
+    }
+    return len(rows), len(rows)
+
+
 def ensure_tier_loaded(tier):
     with _TIER_LOCK:
+        if tier == "test":
+            sync_github_to_test(force=False)
+            return
+        _TIER_CACHE.pop("test", None)
         if tier == "vip":
             if len(load_tier_db("vip").get("rows", [])) < 500:
                 sync_github_to_vip(force=True)
@@ -591,7 +620,7 @@ def api_login():
 def _resolve_tier(user, requested_tier):
     if user["role"] != "admin":
         return "vip" if user["role"] == "vip" else "simple"
-    return requested_tier if requested_tier in ("vip", "simple") else "vip"
+    return requested_tier if requested_tier in ("vip", "simple", "test") else "vip"
 
 
 @app.route("/api/meta", methods=["GET"])
@@ -600,8 +629,9 @@ def api_get_meta(user, accounts):
     tier = _resolve_tier(user, request.args.get("tier"))
     ensure_tier_loaded(tier)
     db = load_tier_db(tier)
-    vip_cnt = len(load_tier_db("vip").get("rows", []))
-    sim_cnt = len(load_tier_db("simple").get("rows", []))
+    vip_cnt = len(load_tier_db("vip").get("rows", [])) if tier != "test" else 0
+    sim_cnt = len(load_tier_db("simple").get("rows", [])) if tier != "test" else 0
+    test_cnt = len(_TIER_CACHE.get("test", {}).get("rows", []))
     cols = db.get("columns", [])
     mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else None)
     return jsonify({
@@ -609,7 +639,7 @@ def api_get_meta(user, accounts):
         "count": len(db.get("rows", [])),
         "columns": cols,
         "mapping": mapping,
-        "counts": {"vip": vip_cnt, "simple": sim_cnt},
+        "counts": {"vip": vip_cnt, "simple": sim_cnt, "test": test_cnt},
     })
 
 
@@ -619,14 +649,15 @@ def api_get_data(user, accounts):
     tier = _resolve_tier(user, request.args.get("tier"))
     ensure_tier_loaded(tier)
     db = load_tier_db(tier)
-    vip_cnt = len(load_tier_db("vip").get("rows", []))
-    sim_cnt = len(load_tier_db("simple").get("rows", []))
+    vip_cnt = len(load_tier_db("vip").get("rows", [])) if tier != "test" else 0
+    sim_cnt = len(load_tier_db("simple").get("rows", [])) if tier != "test" else 0
+    test_cnt = len(_TIER_CACHE.get("test", {}).get("rows", []))
     return jsonify({
         "tier": tier,
         "rows": db.get("rows", []),
         "columns": db.get("columns", []),
         "mapping": db.get("mapping"),
-        "counts": {"vip": vip_cnt, "simple": sim_cnt},
+        "counts": {"vip": vip_cnt, "simple": sim_cnt, "test": test_cnt},
     })
 
 
@@ -1245,6 +1276,11 @@ def api_upcoming(user, accounts):
 @app.route("/api/sync-github", methods=["POST"])
 @auth_required(admin_only=True)
 def api_sync_github(user, accounts):
+    data = request.get_json(silent=True) or {}
+    req_tier = data.get("tier", "vip")
+    if req_tier == "test":
+        total, added = sync_github_to_test(force=True)
+        return jsonify({"count": total, "added": added, "tier": "test"})
     total, added = sync_github_to_vip(force=True)
     return jsonify({"count": total, "added": added, "tier": "vip"})
 
@@ -1255,7 +1291,7 @@ def api_save_mapping(user, accounts):
     data = request.get_json(silent=True) or {}
     tier = data.get("tier", "vip")
     mapping = data.get("mapping")
-    if tier in ("vip", "simple") and mapping:
+    if tier in ("vip", "simple", "test") and mapping:
         db = load_tier_db(tier)
         db["mapping"] = mapping
         save_tier_db(tier, db)
