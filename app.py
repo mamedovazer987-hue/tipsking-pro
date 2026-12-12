@@ -292,10 +292,14 @@ def load_tier_db(tier):
 
 
 def save_tier_db(tier, payload):
+    if tier == "test":
+        _TIER_CACHE.pop("vip", None)
+        _TIER_CACHE.pop("simple", None)
     _TIER_CACHE[tier] = payload
-    path = DB_FILES[tier]
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(payload, f, ensure_ascii=False)
+    path = DB_FILES.get(tier)
+    if path:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, ensure_ascii=False)
 
 
 def merge_rows_into_tier(tier, new_rows, new_cols, skip_sync=False):
@@ -380,21 +384,27 @@ def sync_github_to_test(force=False):
     if not force and cached and cached.get("rows") and (now - _LAST_TEST_SYNC) < 300:
         return len(cached["rows"]), 0
     _LAST_TEST_SYNC = now
-    raw = fetch_bytes_local_or_github("betexplorer_2020_2026.csv", prefer_github=True)
-    if not raw:
+    all_rows = []
+    cols = []
+    for fname in ["betexplorer_2020_2026.csv"] + [f"be_{y}.csv" for y in range(2020, 2027)]:
+        raw = fetch_bytes_local_or_github(fname, prefer_github=True)
+        if not raw:
+            continue
+        r, c = parse_csv_bytes(raw)
+        if r:
+            all_rows.extend(r)
+            if not cols:
+                cols = c
+    if not all_rows:
         return len((cached or {}).get("rows", [])), 0
-    rows, cols = parse_csv_bytes(raw)
-    if not rows:
-        return 0, 0
-    # Free vip/simple from RAM while admin inspects test DB to stay within 512 MB
     _TIER_CACHE.pop("vip", None)
     _TIER_CACHE.pop("simple", None)
     _TIER_CACHE["test"] = {
-        "rows": rows,
+        "rows": all_rows,
         "columns": cols,
         "mapping": auto_detect_mapping(cols),
     }
-    return len(rows), len(rows)
+    return len(all_rows), len(all_rows)
 
 
 def ensure_tier_loaded(tier):
@@ -1203,7 +1213,7 @@ def api_export_xlsx(user, accounts):
 @auth_required(admin_only=True)
 def api_upload_db(user, accounts):
     tier = request.form.get("tier", "vip")
-    if tier not in ("vip", "simple"):
+    if tier not in ("vip", "simple", "test"):
         return jsonify({"error": "Yanlış baza növü"}), 400
     files = request.files.getlist("files")
     if not files:
