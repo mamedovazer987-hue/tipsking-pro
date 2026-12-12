@@ -25,7 +25,7 @@ jobs:
           python-version: '3.11'
       - name: Install dependencies
         run: |
-          pip install playwright
+          pip install playwright curl_cffi
           playwright install chromium
       - name: Run AiScore scraper
         env:
@@ -33,12 +33,3 @@ jobs:
           START_DATE: ${{ github.event.inputs.start_date }}
           END_DATE: ${{ github.event.inputs.end_date }}
         run: python aiscore_scraper.py
-      - name: Save AiScore DB to repo
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if [ -f data/aiscore_baza.csv ]; then
-            git add data/aiscore_baza.csv
-            git diff --staged --quiet || git commit -m "Update data/aiscore_baza.csv"
-            git push
-          fi
