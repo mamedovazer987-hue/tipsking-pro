@@ -258,6 +258,7 @@
           <p id="aiInsightText" class="mt-1.5 text-sm leading-relaxed text-slate-200">
             Əmsal daxil edib "Analiz Et" düyməsinə toxunun.
           </p>
+          <p id="liveScenarioText" class="mt-2 hidden rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs font-semibold text-amber-200"></p>
         </div>
       </div>
     </section>
@@ -346,12 +347,8 @@
     <!-- Tab 4: Surprise Finder (Ev / X / Dep + HT/2H GG) -->
     <section id="tab-surprise" class="tab-panel hidden glass-card rounded-2xl p-4">
       <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-        <h3 class="text-sm font-bold text-white">Sürpriz Əmsallar</h3>
-        <div class="flex items-center gap-1 rounded-lg bg-slate-900/90 p-0.5 border border-slate-800">
-          <button type="button" data-side="1" class="side-btn rounded-md bg-amber-500/20 px-2.5 py-1 text-[11px] font-bold text-amber-300">Ev (1)</button>
-          <button type="button" data-side="X" class="side-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">X</button>
-          <button type="button" data-side="2" class="side-btn rounded-md px-2.5 py-1 text-[11px] font-semibold text-slate-400">Dep (2)</button>
-        </div>
+        <h3 class="text-sm font-bold text-white">Sürpriz Əmsal Kombinasiyaları</h3>
+        <span class="rounded-lg border border-amber-500/30 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-300">1 | X | 2 Tam Kombinasiya</span>
       </div>
       <div class="mb-3">
         <select id="surpriseMetric" class="w-full rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-amber-300">
@@ -980,22 +977,22 @@
           box.innerHTML = '<p class="text-xs text-slate-400">Seçilən meyar üzrə kifayət qədər oyun tapılmadı.</p>';
           return;
         }
-        const sideLabel = state.surpriseSide === '1' ? 'Ev (1)' : (state.surpriseSide === 'X' ? 'X' : 'Dep (2)');
+        const metricName = el('surpriseMetric').selectedOptions[0]?.textContent || '';
         box.innerHTML = ranked.map((item) => `
-          <button type="button" data-pick-odd="${item.odd}" class="surprise-pick flex w-full items-center justify-between rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-left active:scale-[0.99] transition">
-            <div>
-              <span class="text-xs font-extrabold text-white">${sideLabel}: ${item.odd}</span>
-              <p class="text-[11px] text-slate-400">${item.hits} / ${item.total} oyun</p>
+          <button type="button" data-o1="${item.odd1}" data-ox="${item.oddX}" data-o2="${item.odd2}" class="surprise-pick flex w-full items-center justify-between gap-2 rounded-xl border border-slate-800 bg-slate-900/80 px-3 py-2.5 text-left active:scale-[0.99] transition">
+            <div class="min-w-0">
+              <span class="font-mono text-xs font-extrabold text-white">1: ${item.odd1} &nbsp;|&nbsp; X: ${item.oddX} &nbsp;|&nbsp; 2: ${item.odd2}</span>
+              <p class="mt-0.5 text-[11px] text-slate-400">${item.total} oyundan <strong class="text-emerald-300">${item.hits}</strong> dəfə · ${metricName}</p>
             </div>
-            <span class="rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-300">${item.pct.toFixed(1)}%</span>
+            <span class="shrink-0 rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-300">${item.pct.toFixed(1)}%</span>
           </button>
         `).join('');
 
         box.querySelectorAll('.surprise-pick').forEach((btn) => {
           btn.addEventListener('click', () => {
-            el('odd1Input').value = state.surpriseSide === '1' ? btn.dataset.pickOdd : '';
-            el('odd2Input').value = state.surpriseSide === 'X' ? btn.dataset.pickOdd : '';
-            el('odd3Input').value = state.surpriseSide === '2' ? btn.dataset.pickOdd : '';
+            el('odd1Input').value = btn.dataset.o1 || '';
+            el('odd2Input').value = btn.dataset.ox || '';
+            el('odd3Input').value = btn.dataset.o2 || '';
             document.querySelector('.tab-btn[data-tab="scores"]').click();
             runAnalysis();
           });
@@ -1113,6 +1110,7 @@
       const sortedFt = res.sortedFt || [];
       if (total === 0) {
         el('aiInsightText').textContent = 'Bu əmsala uyğun oyun tapılmadı. Toleransı (±0.03) artırıb yoxlaya bilərsiniz.';
+        el('liveScenarioText').classList.add('hidden');
         el('scoresList').innerHTML = '<p class="text-xs text-slate-400">Nəticə yoxdur.</p>';
         el('htFtGrid').innerHTML = '<p class="col-span-3 text-xs text-slate-400">Nəticə yoxdur.</p>';
         el('htList').innerHTML = '<p class="text-xs text-slate-400">Nəticə yoxdur.</p>';
@@ -1141,6 +1139,8 @@
         : '';
 
       el('aiInsightText').innerHTML = `${oddLabel} cəmi <strong>${total}</strong> oyun tapıldı. Ən çox hesab <strong class="text-emerald-400">${topScore[0]}</strong> (${topScore[1]} dəfə, ${topPct}%). Tendensiya: <strong>${dominant}</strong>, Üst 2.5: <strong>${pct(res.over25 || 0)}</strong>.${htFtText}`;
+      const lsEl = el('liveScenarioText');
+      if (res.liveScenario) { lsEl.textContent = res.liveScenario; lsEl.classList.remove('hidden'); } else { lsEl.classList.add('hidden'); }
 
       el('scoresList').innerHTML = sortedFt.map(([score, cnt], idx) => {
         const p = ((cnt / total) * 100).toFixed(1);
