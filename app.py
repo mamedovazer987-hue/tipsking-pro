@@ -679,6 +679,7 @@ def api_analyze(user, accounts):
     ht_ft_counts = {k: 0 for k in ht_ft_keys}
     ht_ft_parsed = 0
     w1 = draw = w2 = over15 = over25 = over35 = btts = parsed = total_goals = 0
+    ht_parsed_live = ht_00 = ht_00_h2_o05 = ht_00_h2_o15 = h2_o05 = h2_o15 = ht_dr = ht_dr_ft1 = ht_dr_ft2 = 0
 
     def oc(h, a):
         return "1" if h > a else ("X" if h == a else "2")
@@ -717,6 +718,24 @@ def api_analyze(user, accounts):
                 if k in ht_ft_counts:
                     ht_ft_counts[k] += 1
                     ht_ft_parsed += 1
+                ht_parsed_live += 1
+                h2_g = (h - ht_sc[0]) + (a - ht_sc[1])
+                if h2_g >= 1:
+                    h2_o05 += 1
+                if h2_g >= 2:
+                    h2_o15 += 1
+                if ht_sc[0] == 0 and ht_sc[1] == 0:
+                    ht_00 += 1
+                    if h2_g >= 1:
+                        ht_00_h2_o05 += 1
+                    if h2_g >= 2:
+                        ht_00_h2_o15 += 1
+                if ht_sc[0] == ht_sc[1]:
+                    ht_dr += 1
+                    if h > a:
+                        ht_dr_ft1 += 1
+                    elif a > h:
+                        ht_dr_ft2 += 1
 
     sorted_ft = sorted(ft_counts.items(), key=lambda x: x[1], reverse=True)[:25]
     sorted_ht = sorted(ht_counts.items(), key=lambda x: x[1], reverse=True)[:12]
@@ -744,8 +763,43 @@ def api_analyze(user, accounts):
             "o3": r.get(c3, "") if c3 else "",
         })
 
+    live_scenario = ""
+    if ht_parsed_live >= 3:
+        ht00_pct = (ht_00 / ht_parsed_live) * 100.0
+        h2_o05_pct = (h2_o05 / ht_parsed_live) * 100.0
+        h2_o15_pct = (h2_o15 / ht_parsed_live) * 100.0
+        if ht_00 >= 2 and (ht_00_h2_o15 / ht_00) * 100.0 >= 50.0:
+            p_o15 = (ht_00_h2_o15 / ht_00) * 100.0
+            live_scenario = (
+                f"⚡ Canlı Ssenari: Oyunların {ht00_pct:.0f}%-də İY 0:0 bitir, "
+                f"amma bunların {p_o15:.0f}%-də 2-ci hissədə 2+ qol olur — İY 0:0 bitərsə, canlıda Üst 1.5 sına!"
+            )
+        elif ht_00 >= 2 and (ht_00_h2_o05 / ht_00) * 100.0 >= 65.0:
+            p_o05 = (ht_00_h2_o05 / ht_00) * 100.0
+            live_scenario = (
+                f"⚡ Canlı Ssenari: İY 0:0 bitən oyunların {p_o05:.0f}%-də 2-ci hissədə qol vurulur — "
+                f"fərq açılmasa canlıda Üst 0.5 / növbəti qol əlverişlidir."
+            )
+        elif ht_dr >= 3 and (ht_dr_ft1 / ht_dr) * 100.0 >= 50.0:
+            p_ft1 = (ht_dr_ft1 / ht_dr) * 100.0
+            live_scenario = (
+                f"⚡ Canlı Ssenari: İY heç-heçə bitəndə oyunların {p_ft1:.0f}%-də Ev sahibi 2-ci hissədə qalib gəlir — "
+                f"İY X olarsa canlıda Ev (1) qələbəsinə baxa bilərsən."
+            )
+        elif h2_o05_pct >= 72.0:
+            live_scenario = (
+                f"⚡ Canlı Ssenari: Oyunların {h2_o05_pct:.0f}%-də 2-ci hissədə qol olur "
+                f"({h2_o15_pct:.0f}%-də 2+ qol) — 2-ci hissə canlıda qol gözləmək sərfəlidir."
+            )
+        else:
+            live_scenario = (
+                f"⚡ Canlı Ssenari: 2-ci hissədə 1+ qol ehtimalı {h2_o05_pct:.0f}%, "
+                f"2+ qol ehtimalı {h2_o15_pct:.0f}%-dir."
+            )
+
     return jsonify({
         "total": len(matched),
+        "liveScenario": live_scenario,
         "parsed": parsed,
         "w1": w1,
         "draw": draw,
@@ -775,25 +829,26 @@ def api_surprise(user, accounts):
     cols = db.get("columns", [])
     mapping = db.get("mapping") or (auto_detect_mapping(cols) if cols else {})
 
-    side = data.get("side", "1")
     metric = data.get("metric", "comeback")
     date_days = int(data.get("dateDays", 0) or 0)
 
-    odd_col = mapping.get("odd1") if side == "1" else (mapping.get("odd2") if side == "X" else mapping.get("odd3"))
+    c1, c2, c3 = mapping.get("odd1"), mapping.get("odd2"), mapping.get("odd3")
     fthg, ftag = mapping.get("fthg"), mapping.get("ftag")
     hthg, htag = mapping.get("hthg"), mapping.get("htag")
-    if not rows or not odd_col:
+    if not rows or not (c1 and c2 and c3):
         return jsonify({"items": []})
 
     pool = _filter_rows_by_days(rows, mapping.get("date"), date_days)
     groups = {}
 
     for r in pool:
-        o = _norm_odd(r.get(odd_col))
+        o1 = _norm_odd(r.get(c1))
+        o2 = _norm_odd(r.get(c2))
+        o3 = _norm_odd(r.get(c3))
         sc = _get_goals(r, fthg, ftag)
-        if o is None or not sc:
+        if o1 is None or o2 is None or o3 is None or not sc:
             continue
-        key = f"{o:.2f}"
+        key = f"{o1:.2f}|{o2:.2f}|{o3:.2f}"
         if key not in groups:
             groups[key] = [0, 0]  # [total, hits]
         groups[key][0] += 1
@@ -818,11 +873,23 @@ def api_surprise(user, accounts):
         if hit:
             groups[key][1] += 1
 
-    ranked = [
-        {"odd": k, "total": v[0], "hits": v[1], "pct": (v[1] / v[0]) * 100.0}
-        for k, v in groups.items()
-        if v[0] >= 5 and v[1] > 0
-    ]
+    ranked = []
+    for min_s in (5, 3):
+        ranked = [
+            {
+                "odd1": k.split("|")[0],
+                "oddX": k.split("|")[1],
+                "odd2": k.split("|")[2],
+                "combo": k.replace("|", " | "),
+                "total": v[0],
+                "hits": v[1],
+                "pct": (v[1] / v[0]) * 100.0,
+            }
+            for k, v in groups.items()
+            if v[0] >= min_s and v[1] >= 2
+        ]
+        if ranked:
+            break
     ranked.sort(key=lambda x: (x["pct"], x["hits"]), reverse=True)
     return jsonify({"items": ranked[:15]})
 
