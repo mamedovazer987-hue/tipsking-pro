@@ -1,0 +1,62 @@
+[
+  {
+    "username": "mamedov",
+    "password": "azer1907",
+    "role": "admin",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "",
+    "expiresAt": ""
+  },
+  {
+    "username": "Ayxan",
+    "password": "ayxan",
+    "role": "vip",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "",
+    "expiresAt": ""
+  },
+  {
+    "username": "Yusif",
+    "password": "yuska",
+    "role": "vip",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "62.217.149.174",
+    "expiresAt": ""
+  },
+  {
+    "username": "Rza",
+    "password": "rza",
+    "role": "vip",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "37.114.155.69",
+    "expiresAt": ""
+  }
+]
