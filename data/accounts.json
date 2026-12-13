@@ -30,21 +30,6 @@
     "expiresAt": ""
   },
   {
-    "username": "Rza",
-    "password": "rza",
-    "role": "vip",
-    "perms": [
-      "comeback",
-      "ht_gg",
-      "h2_gg",
-      "both_gg",
-      "over25",
-      "btts"
-    ],
-    "boundIp": "",
-    "expiresAt": "2027-01-12"
-  },
-  {
     "username": "Yusif",
     "password": "yuska",
     "role": "vip",
