@@ -58,5 +58,20 @@
     ],
     "boundIp": "37.114.155.69",
     "expiresAt": ""
+  },
+  {
+    "username": "Adil",
+    "password": "adil",
+    "role": "vip",
+    "perms": [
+      "comeback",
+      "ht_gg",
+      "h2_gg",
+      "both_gg",
+      "over25",
+      "btts"
+    ],
+    "boundIp": "",
+    "expiresAt": ""
   }
 ]
